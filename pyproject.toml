@@ -31,7 +31,7 @@ dependencies = [
     "openai>=1.0",
     "pydantic>=2.0",
     "fastapi>=0.115",
-    "uvicorn>=0.34",
+    "uvicorn[standard]>=0.34",  # the extra brings WebSocket support for the live API
     "rich>=13.0",
     "mcp>=1.0",
 ]
