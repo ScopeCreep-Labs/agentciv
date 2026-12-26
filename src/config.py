@@ -164,6 +164,8 @@ class SimulationConfig:
     api_key_env_var: str = "AGENT_CIV_API_KEY"
     llm_max_tokens: int = 300                 # max response tokens per agent call
     llm_temperature: float = 0.7
+    llm_timeout_seconds: float = 30.0         # per-call timeout; raise for slow local models
+    llm_extra_body: dict = field(default_factory=dict)  # extra JSON fields sent per request
 
     # -- Watcher (Phase 2, included here for completeness) -------------------
     narrative_report_interval: int = 50

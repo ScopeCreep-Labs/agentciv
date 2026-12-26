@@ -27,7 +27,6 @@ _FALLBACK_RESPONSE = "I will wait and observe."
 # Exponential backoff parameters
 _MAX_RETRIES = 3
 _INITIAL_BACKOFF_SECONDS = 1.0
-_CALL_TIMEOUT_SECONDS = 30.0
 
 
 class LLMClient:
@@ -39,6 +38,8 @@ class LLMClient:
         self.model = config.model_name
         self.max_tokens = config.llm_max_tokens
         self.temperature = config.llm_temperature
+        self.timeout_seconds = config.llm_timeout_seconds
+        self.extra_body = config.llm_extra_body
 
         # Read API key from the env var specified in config, with fallback
         self.api_key: str = os.environ.get(config.api_key_env_var, "") or ""
@@ -69,15 +70,15 @@ class LLMClient:
                 match self.provider:
                     case "openai" | "local":
                         return await asyncio.wait_for(
-                            self._call_openai(prompt), timeout=_CALL_TIMEOUT_SECONDS,
+                            self._call_openai(prompt), timeout=self.timeout_seconds,
                         )
                     case "anthropic":
                         return await asyncio.wait_for(
-                            self._call_anthropic(prompt), timeout=_CALL_TIMEOUT_SECONDS,
+                            self._call_anthropic(prompt), timeout=self.timeout_seconds,
                         )
                     case "google":
                         return await asyncio.wait_for(
-                            self._call_google(prompt), timeout=_CALL_TIMEOUT_SECONDS,
+                            self._call_google(prompt), timeout=self.timeout_seconds,
                         )
                     case _:
                         logger.error("Unknown LLM provider: %s", self.provider)
@@ -86,7 +87,7 @@ class LLMClient:
             except asyncio.TimeoutError:
                 logger.warning(
                     "LLM call timed out after %.0fs (provider=%s, attempt=%d/%d)",
-                    _CALL_TIMEOUT_SECONDS, self.provider, attempt + 1, _MAX_RETRIES + 1,
+                    self.timeout_seconds, self.provider, attempt + 1, _MAX_RETRIES + 1,
                 )
                 if attempt < _MAX_RETRIES:
                     await asyncio.sleep(backoff)
@@ -147,6 +148,10 @@ class LLMClient:
             kwargs: dict = {"api_key": self.api_key}
             if self.provider == "local":
                 kwargs["base_url"] = self.base_url
+                if not self.api_key:
+                    # Local servers need no key, but the OpenAI SDK refuses to
+                    # build a client without one
+                    kwargs["api_key"] = "not-needed"
             self._openai_client = AsyncOpenAI(**kwargs)
 
         client: AsyncOpenAI = self._openai_client  # type: ignore[assignment]
@@ -155,6 +160,7 @@ class LLMClient:
             messages=[{"role": "user", "content": prompt}],
             max_tokens=self.max_tokens,
             temperature=self.temperature,
+            extra_body=self.extra_body or None,
         )
 
         choice = response.choices[0]
