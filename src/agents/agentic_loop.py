@@ -82,6 +82,15 @@ _DIRECTION_MAP: dict[str, tuple[int, int]] = {
     "left": (-1, 0),
 }
 
+# A line that is itself a command, e.g. "gather water", "**ACTION:** move
+# north" or 'COMMUNICATE "hello" to Entity 3'
+_CLOSING_ACTION_LINE = re.compile(
+    r"\W*(?:action:?)?\W*(?:propose_rule|accept_rule|ignore_rule|compose|propose_innovation|"
+    r"build|consume|store|repair|give|read_marker|read\s+marker|communicate|say|tell|"
+    r"send\s+message|gather|move|wait)\b",
+    re.IGNORECASE,
+)
+
 
 def _sign(n: int) -> int:
     """Return -1, 0, or 1 depending on sign of n."""
@@ -644,6 +653,38 @@ What are you thinking? What do you do next?"""
         (SET_GOAL, UPDATE_PLAN) come first, followed by at most one
         physical action.
         """
+        actions = self._parse_response_text(response, agent, world_state)
+
+        # A reply that thinks out loud names several actions before settling on
+        # one, and the first-match order in _parse_response_text favours
+        # whichever category is checked first. When the reply closes with a
+        # line that is itself a command, that command is the decision.
+        lines = [line for line in response.strip().splitlines() if line.strip()]
+        turn_ended = any(a.type == ActionType.DONE for a in actions)
+        if not turn_ended and len(lines) > 1 and _CLOSING_ACTION_LINE.match(lines[-1].strip()):
+            closing = self._parse_response_text(lines[-1], agent, world_state)
+            physical = [
+                a for a in closing
+                if a.type not in (ActionType.SET_GOAL, ActionType.UPDATE_PLAN)
+            ]
+            if physical:
+                physical[0].reasoning = response.strip()[:200]
+                meta = [
+                    a for a in actions
+                    if a.type in (ActionType.SET_GOAL, ActionType.UPDATE_PLAN)
+                ]
+                return meta + physical
+
+        return actions
+
+    def _parse_response_text(
+        self,
+        response: str,
+        agent: AgentState,
+        world_state: WorldState,
+    ) -> list[Action]:
+        """First-match parse of a text: meta-actions, then the first physical
+        action category (in a fixed order) that appears anywhere in it."""
         text = response.strip()
         text_lower = text.lower()
         actions: list[Action] = []
