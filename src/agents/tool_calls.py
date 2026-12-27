@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from src.agents.llm import ToolCall, reason_from
+from src.agents.naming import name_problem, normalise_name
 from src.types import Action, ActionType, AgentState, WorldState
 
 RESOURCES = ("water", "food", "material")
@@ -24,6 +25,7 @@ BASE_STRUCTURES = ("shelter", "storage", "marker", "path")
 GOAL_TOOL = "set_goal"
 PLAN_TOOL = "update_plan"
 REFLECT_TOOL = "reflect"
+NAME_TOOL = "name_self"
 
 # One step, by compass name. A test checks these against the text parser's own.
 DIRECTIONS: dict[str, tuple[int, int]] = {
@@ -198,6 +200,15 @@ def tool_definitions() -> list[dict]:
             "does not use your action.",
             {"text": {"type": "string", "description": "The thought, in your own words."}},
             ("text",),
+        ),
+        _tool(
+            NAME_TOOL,
+            "Give yourself a name, once, that no other agent has in any letter case: at most "
+            "40 characters, on one line. It does not use your action. It is shown to other "
+            "agents beside your number, where they perceive you or hear from you. A number, "
+            'or "Agent N", cannot be a name.',
+            {"name": {"type": "string", "description": "The name, in your own words."}},
+            ("name",),
         ),
     ]
 
@@ -427,6 +438,19 @@ def _set_goal(call: ToolCall) -> Action:
     return Action(type=ActionType.SET_GOAL, goal=goal)
 
 
+def _name_self(call: ToolCall, agent: AgentState, world_state: WorldState) -> Action:
+    """A name offered by a call: kept, or refused with the rule it broke."""
+    offered = call.arguments.get("name") if call.arguments is not None else None
+    if not isinstance(offered, str):
+        offered = None
+    problem = name_problem(offered, agent, world_state)
+    return Action(
+        type=ActionType.NAME_SELF,
+        self_name=normalise_name(offered) if offered is not None else None,
+        problem=problem,
+    )
+
+
 def _reflect(call: ToolCall) -> Action:
     text = _text(call.arguments, "text") if call.arguments is not None else None
     if text is None:
@@ -487,7 +511,15 @@ def actions_from_calls(
     notes: list[str] = []
 
     for call in calls:
-        if call.name in (GOAL_TOOL, PLAN_TOOL, REFLECT_TOOL):
+        if call.name == NAME_TOOL:
+            # Named here and not in _META_TOOLS: the name is judged against
+            # the agent and the world, which the other meta calls never need
+            made = _name_self(call, agent, world_state)
+            if made.problem is None:
+                meta.append(made)
+            else:
+                notes.append(f"Your {call.name} call changed nothing: {made.problem}")
+        elif call.name in (GOAL_TOOL, PLAN_TOOL, REFLECT_TOOL):
             made = _META_TOOLS[call.name](call)
             if made.problem is None:
                 meta.append(made)

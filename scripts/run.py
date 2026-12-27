@@ -204,6 +204,10 @@ def make_cli_subscriber(config: SimulationConfig, world_state: WorldState):
                 preview += f" ... ({len(plan)} total)"
             print(f"    Plan: {preview}")
 
+        elif event.type == BusEventType.AGENT_NAMED:
+            name = event.data.get("name", "")
+            print(f"    {_CYAN}Agent {event.agent_id} gave itself the name {name}{_RESET}")
+
         elif event.type == BusEventType.MESSAGE_SENT:
             if config.show_conversations:
                 sender = event.data.get("sender_id", "?")

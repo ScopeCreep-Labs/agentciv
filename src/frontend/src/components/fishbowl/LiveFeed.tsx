@@ -22,6 +22,7 @@ function categorise(type: string): EventCategory {
     case BusEventType.GOAL_SET:
     case BusEventType.GOAL_COMPLETED:
     case BusEventType.PLAN_UPDATED:
+    case BusEventType.AGENT_NAMED:
     case BusEventType.ACTION_TAKEN:
     case BusEventType.OBSERVATION:
       return "reasoning";
@@ -100,6 +101,8 @@ function formatEvent(ev: FeedEvent): { primary: string; secondary?: string } {
       return { primary: `${agentPrefix} completed goal: ${d.goal as string ?? ""}` };
     case BusEventType.PLAN_UPDATED:
       return { primary: `${agentPrefix} updated plan` };
+    case BusEventType.AGENT_NAMED:
+      return { primary: `${agentPrefix} gave itself the name ${d.name as string ?? ""}` };
     case BusEventType.ACTION_TAKEN:
       return {
         primary: `${agentPrefix}: ${(d.action as string) ?? (d.action_type as string) ?? "acted"}`,

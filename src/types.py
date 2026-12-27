@@ -326,6 +326,7 @@ class ActionType(str, Enum):
     SET_GOAL = "set_goal"           # agent sets a new goal
     UPDATE_PLAN = "update_plan"     # agent updates its multi-step plan
     REFLECT = "reflect"             # agent keeps a thought in its own words
+    NAME_SELF = "name_self"         # agent gives itself a name, once
     DONE = "done"                   # agent ends its agentic turn
     BUILD = "build"                 # build a structure on current tile
     CONSUME = "consume"             # consume a resource from inventory to satisfy need
@@ -350,6 +351,7 @@ class Action:
     goal: Optional[str] = None                     # SET_GOAL: the goal text
     plan_steps: Optional[list[str]] = None         # UPDATE_PLAN: ordered plan steps
     kept_words: str | None = None                   # REFLECT: the words the agent keeps
+    self_name: str | None = None                    # NAME_SELF: the name the agent offers
     structure_type: Optional[str] = None           # BUILD: which structure to build
     marker_message: Optional[str] = None           # BUILD marker: the message to write
     compose_targets: Optional[list[str]] = None    # COMPOSE: structure types to combine
@@ -534,6 +536,9 @@ class AgentState:
     plan_shapes: list[list[str]] = field(default_factory=list)
     # The agent's own words, kept for it apart from its memory of events
     reflections: list[Reflection] = field(default_factory=list)
+    # The name the agent gave itself, once; None while it is nameless. Its number is
+    # untouched, and stays the way every command addresses it
+    name: str | None = None
     rules_established_count: int = 0        # rules this agent proposed that became established
     recent_actions: list[str] = field(default_factory=list)  # action types from recent ticks
     maslow_level: int = 1                   # highest active Maslow level (1-8)
@@ -589,6 +594,7 @@ class BusEventType(str, Enum):
     GOAL_SET = "goal_set"                     # agent set or changed a goal
     GOAL_COMPLETED = "goal_completed"         # agent marked a goal as done
     PLAN_UPDATED = "plan_updated"             # agent changed its plan
+    AGENT_NAMED = "agent_named"               # agent gave itself a name, once
     AGENTIC_TURN_END = "agentic_turn_end"
 
     # --- Communication ---

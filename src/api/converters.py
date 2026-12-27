@@ -206,6 +206,7 @@ def action_to_schema(action: object) -> ActionSchema:
         goal=action.goal,
         plan_steps=action.plan_steps,
         kept_words=action.kept_words,
+        self_name=action.self_name,
         structure_type=action.structure_type,
         marker_message=action.marker_message,
         compose_targets=action.compose_targets,
@@ -239,6 +240,7 @@ def agent_to_summary(agent: AgentState) -> AgentSummary:
         ),
         inventory_count=len(agent.inventory),
         needs_critical=agent.needs.any_critical(),
+        name=agent.name,
     )
 
 
@@ -260,6 +262,7 @@ def agent_to_detail(agent: AgentState) -> AgentDetailResponse:
         ),
         inventory_count=len(agent.inventory),
         needs_critical=agent.needs.any_critical(),
+        name=agent.name,
         needs=needs_to_schema(agent.needs),
         capabilities=capabilities_to_schema(agent.capabilities),
         memories=[memory_to_schema(m) for m in agent.memories],

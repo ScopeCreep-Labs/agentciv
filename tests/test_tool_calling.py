@@ -33,6 +33,7 @@ TOOLS = {
     "set_goal",
     "update_plan",
     "reflect",
+    "name_self",
     "gather",
     "move",
     "build",
@@ -521,6 +522,15 @@ def test_the_prompt_asks_for_a_tool_call_only_in_tool_mode():
 
     with_tools = loop._build_agentic_prompt(agent, context, 0, tools=True)
 
+    # While the agent is nameless, the question also names the call by which it
+    # may give itself a name; once named, it does not
+    assert with_tools.endswith(
+        "to keep a thought for your future self, which does not use your action, and call "
+        "name_self, with a name of your own choosing, to give yourself a name, once; it does "
+        "not use your action either."
+    )
+    agent.name = "Ash"
+    with_tools = loop._build_agentic_prompt(agent, context, 0, tools=True)
     assert with_tools.endswith(
         "to keep a thought for your future self, which does not use your action."
     )

@@ -166,6 +166,7 @@ export default function AgentInspector() {
             style={{ color: C.ink, fontFamily: "Lora, Georgia, serif" }}
           >
             Agent {detail.id}
+            {detail.name ? ` — ${detail.name}` : ""}
           </h4>
           <div className="flex items-center gap-3 text-xs" style={{ color: C.inkMuted }}>
             <span>Age: {detail.age} ticks</span>

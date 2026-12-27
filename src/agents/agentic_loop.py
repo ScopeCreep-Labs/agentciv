@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import random
 import re
+import unicodedata
 from typing import Any
 
 from src.config import SimulationConfig
@@ -52,7 +53,8 @@ from src.engine.structures import (
     store_resource,
 )
 from src.agents.llm import LLMClient, LLMPool, is_fallback_reply, reason_from, words_whole
-from src.agents.tool_calls import actions_from_calls, describe_calls, tool_definitions
+from src.agents.naming import calls_itself, name_problem, normalise_name
+from src.agents.tool_calls import NAME_TOOL, actions_from_calls, describe_calls, tool_definitions
 from src.agents.world_rules import (
     ACTIONS_TITLE,
     MEMORY_TITLE,
@@ -106,14 +108,20 @@ _ONLY_A_CALL_MAY = (
     ActionType.SET_GOAL,
     ActionType.UPDATE_PLAN,
     ActionType.REFLECT,
+    ActionType.NAME_SELF,
     ActionType.DONE,
 )
-_META_ACTIONS = (ActionType.SET_GOAL, ActionType.UPDATE_PLAN, ActionType.REFLECT)
+_META_ACTIONS = (
+    ActionType.SET_GOAL,
+    ActionType.UPDATE_PLAN,
+    ActionType.REFLECT,
+    ActionType.NAME_SELF,
+)
 
 # A line that is itself a command, e.g. "gather water", "**ACTION:** move
 # north" or 'COMMUNICATE "hello" to Agent 3'
 # A line that asks for a meta-action: a goal, a plan, a kept thought
-_META_LINE = re.compile(r"\W*(?:set_goal|update_plan|reflect)\b", re.IGNORECASE)
+_META_LINE = re.compile(r"\W*(?:set_goal|update_plan|reflect|name_self)\b", re.IGNORECASE)
 # A kept thought as a model writes it in words, on a line that may carry a
 # bullet or bold marks: after reflect, within quotes, straight or curly, in
 # any case; or in bare words to the line's end, only after the word as the
@@ -126,6 +134,86 @@ _REFLECT_QUOTED = re.compile(
     re.IGNORECASE,
 )
 _REFLECT_BARE = re.compile(_REFLECT_PREFIX.replace("reflect", "REFLECT") + r"(?P<bare>.+?)[ \t]*$")
+
+# A name offered in words, on a line that may carry a bullet or bold marks:
+# within quotes after name_self in any case, or bare after the word in capitals
+# The word with a bullet or bold marks before it and a colon after it. Space
+# after the colon is reached only through the colon, so that a run of spaces
+# has one reading
+_NAME_PREFIX = r"^[ \t]*(?:[-*\u2022>]+[ \t]*)?name_self\b(?:\*\*)?[ \t]*(?::[ \t]*)?"
+# Within quotes the first closing quote of its kind ends the name, and only
+# space or a mark of punctuation or of bold may follow it. Each pattern is
+# flat, so that a line of many marks or spaces is read at once
+_NAME_QUOTED = re.compile(
+    _NAME_PREFIX
+    + r'(["\u201c](?P<double>[^"\u201d]*)["\u201d]|[\'\u2018](?P<single>[^\'\u2019]*)[\'\u2019])'
+    r"(?:[ \t.,;:!?\u2026*])*$",
+    re.IGNORECASE,
+)
+# The word in capitals: alone it offers nothing; with the rest of the line
+# it offers a bare name, which is words
+_NAME_IN_CAPS = _NAME_PREFIX.replace("name_self", "NAME_SELF")
+_NAME_ALONE = re.compile(_NAME_IN_CAPS + r"$")
+_NAME_BARE = re.compile(_NAME_IN_CAPS + r"(?P<bare>.*)$")
+_NAME_EDGE_MARKS = " \t.,;:!?\u2026*"
+# Whatever stands after the word, in any letter case
+_NAME_AFTER_WORD = re.compile(_NAME_PREFIX + r"(?P<rest>.*)$", re.IGNORECASE)
+# Each opening quote and the marks that close it
+_NAME_CLOSERS = {'"': '"”', "“": '"”', "'": "'’", "‘": "'’"}
+NEVER_CLOSES = "the quote that opens the name never closes at the end of the line"
+AFTER_CLOSE = (
+    "words stood after the closing quote; a name in quotes ends the line, or is followed only "
+    "by one of . , ; : ! ? \u2026 or a mark of bold"
+)
+BARE_MARKS = (
+    "a name without quotes holds letters, digits, spaces, hyphens, underscores and full "
+    "stops only; any other mark goes within quotes"
+)
+
+
+def _name_offered(line: str) -> tuple[str | None, str | None]:
+    """The name a line of a reply offers, or why it cannot be read.
+
+    ``(None, None)`` when the line is not an offer of a name. A line that
+    begins with the word and a quote that is not a clean offer is never read
+    bare, and a bare name is words, so that no quote mark, bracket or
+    trailing word can become the name. In lower case without quotes the
+    word is prose.
+    """
+    quoted = _NAME_QUOTED.match(line)
+    if quoted is not None:
+        kept = quoted.group("double")
+        return (kept if kept is not None else quoted.group("single")), None
+    after = _NAME_AFTER_WORD.match(line)
+    if after is None:
+        return None, None
+    rest = after.group("rest").rstrip(" \t")
+    if rest and rest[0] in _NAME_CLOSERS:
+        # A quote that never closes, or words after the closing one
+        closed = any(mark in rest[1:] for mark in _NAME_CLOSERS[rest[0]])
+        return None, AFTER_CLOSE if closed else NEVER_CLOSES
+    if not rest:
+        # The word alone offers nothing; in lower case it is prose
+        return ("", None) if _NAME_ALONE.match(line) else (None, None)
+    bare = _NAME_BARE.match(line)
+    if bare is None:
+        return None, None
+    words = bare.group("bare").strip(_NAME_EDGE_MARKS)
+    if not words:
+        return "", None
+    if not _is_words(words):
+        return None, BARE_MARKS
+    return words, None
+
+
+def _is_words(text: str) -> bool:
+    """Whether a bare name is words: letters, digits, the marks that complete them, spaces,
+    hyphens, underscores and full stops."""
+    return all(
+        ch in "._- \t" or ch.isalnum() or ch.isspace() or unicodedata.category(ch)[0] == "M"
+        for ch in text
+    )
+
 
 def _kept_thoughts(reply: str) -> list[str]:
     """The words of each REFLECT line of a reply, as written.
@@ -280,6 +368,9 @@ class AgenticLoop:
         for step in range(self.config.max_steps_per_agentic_turn):
             # 1. REASON: call LLM
             offered = tool_definitions() if llm.supports_tools else None
+            if offered is not None and agent.name is not None:
+                # A named agent can do nothing more with it, so it is not offered
+                offered = [tool for tool in offered if tool["function"]["name"] != NAME_TOOL]
             prompt = self._build_agentic_prompt(
                 agent, context, step, tools=offered is not None, looking_back=looking_back
             )
@@ -316,7 +407,8 @@ class AgenticLoop:
 
             # 2. ACT: turn the reply into actions
             # The LLM may set a goal AND take a physical action in one response.
-            if offered is not None and decision.calls:
+            by_call = offered is not None and decision.calls
+            if by_call:
                 parsed, notes = actions_from_calls(
                     decision.calls, agent, world_state, response
                 )
@@ -362,8 +454,27 @@ class AgenticLoop:
                 elif action.type == ActionType.REFLECT:
                     self._apply_reflect(agent, action, tick)
 
+                elif action.type == ActionType.NAME_SELF:
+                    # Judged once more where it is set: another agent's turn may
+                    # have taken the name since this reply was read
+                    problem = action.problem
+                    if problem is None:
+                        problem = self._set_name(agent, action)
+                    if problem is not None:
+                        said_as = "name_self call" if by_call else "NAME_SELF line"
+                        notes.append(f"Your {said_as} changed nothing: {problem}")
+                    else:
+                        await self.bus.emit(BusEvent(
+                            type=BusEventType.AGENT_NAMED,
+                            tick=tick,
+                            agent_id=agent.id,
+                            data={"name": agent.name},
+                        ))
+
                 elif action.type == ActionType.DONE:
-                    # Agent explicitly ends its turn
+                    # Agent explicitly ends its turn. What it was told in this
+                    # step has no later step to be shown in: it is kept instead
+                    self._keep_told(agent, notes, tick)
                     await self.bus.emit(BusEvent(
                         type=BusEventType.AGENTIC_TURN_END,
                         tick=tick,
@@ -382,8 +493,17 @@ class AgenticLoop:
 
             # If no physical action was parsed but goal/plan were set,
             # continue to next step to get a physical action
+            # A wait that carries a problem tells the agent it, as the notes do
+            told = [a.problem for a in parsed if a.type == ActionType.WAIT and a.problem] + notes
             if physical_action is None:
-                continue
+                if notes:
+                    # Nothing else was asked for: the step is a wait that says
+                    # what went wrong, as it is for a refused call, so that the
+                    # agent is told
+                    physical_action = Action(type=ActionType.WAIT, problem=notes[0])
+                    notes = notes[1:]
+                else:
+                    continue
 
             # The action on show is the one just decided, from this moment: a
             # composition or an invention waits on a judge that may be slow
@@ -499,6 +619,10 @@ class AgenticLoop:
                 summary=f"Step {step}: {physical_action.reasoning[:100]}",
                 importance=0.6,
             ))
+            if step == self.config.max_steps_per_agentic_turn - 1:
+                # The last step of the turn: what the agent was told here has
+                # no later step to be shown in, so it is kept instead
+                self._keep_told(agent, told, tick)
 
         # Step cap reached — emit turn end
         await self.bus.emit(BusEvent(
@@ -560,7 +684,8 @@ class AgenticLoop:
         agents_desc: list[str] = []
         for other in vis_agents_list:
             dist = agent.position.distance_to(other.position)
-            desc = f"Agent {other.id} at [{other.position.x}, {other.position.y}] (distance {dist:.0f})"
+            where = f"at [{other.position.x}, {other.position.y}] (distance {dist:.0f})"
+            desc = f"Agent {other.id}{calls_itself(other)} {where}"
             if other.specialisations:
                 desc += f" [skills: {', '.join(other.specialisations)}]"
             if other.wellbeing > 0.7:
@@ -694,7 +819,9 @@ class AgenticLoop:
                 quality = "positive" if rel.positive_count > rel.negative_count else "neutral" if rel.negative_count == 0 else "strained"
                 bond_label = ", bonded" if rel.is_bonded else ""
                 rel_parts.append(
-                    f"Agent {other_id}: {rel.interaction_count} past interactions ({quality}{bond_label}), last met tick {rel.last_interaction_tick}"
+                    f"Agent {other_id}{calls_itself(self.world_state.agents.get(other_id))}: "
+                    f"{rel.interaction_count} past interactions ({quality}{bond_label}), "
+                    f"last met tick {rel.last_interaction_tick}"
                 )
             elif other_id in agent.met_agents:
                 rel_parts.append(f"Agent {other_id}: briefly encountered before, no deep interaction")
@@ -765,17 +892,27 @@ class AgenticLoop:
 
         # The given rules, with this world's numbers in them; the recipes the
         # agent knows follow the four kinds of structure under BUILD
-        actions_str = "\n".join(action_rules(self.config, tools, innovation_build_lines))
+        actions_str = "\n".join(
+            action_rules(self.config, tools, innovation_build_lines, named=agent.name is not None)
+        )
         response_str = "\n".join(world_response(self.config))
 
-        # How to answer depends on whether the actions are offered as tools
+        # How to answer depends on whether the actions are offered as tools. A
+        # nameless agent is told of the call by which it may name itself, as it is
+        # told of the other calls that use no action
+        naming = (
+            ", and call name_self, with a name of your own choosing, to give yourself a name, "
+            "once; it does not use your action either"
+            if tools and agent.name is None
+            else ""
+        )
         question = (
-            "Decide your next step. You may think briefly in your reply, then take "
+            "What are you thinking? What do you do next?"
+            if not tools
+            else "Decide your next step. You may think briefly in your reply, then take "
             "exactly ONE action by calling its tool. Call set_goal or update_plan "
             "only when you mean to change them; call reflect, with your own words, "
-            "to keep a thought for your future self, which does not use your action."
-            if tools
-            else "What are you thinking? What do you do next?"
+            "to keep a thought for your future self, which does not use your action" + naming + "."
         )
         if step == 0 and looking_back:
             # The schedule's question, in the agent's own words and none other's
@@ -785,6 +922,8 @@ class AgenticLoop:
                 "living, what has come of it, and what you intend. Then: " + question
             )
 
+        # Its own name beside its number, when it has given itself one
+        self_named = f", and you have given yourself the name {agent.name}" if agent.name else ""
         actions_title, memory_title, response_title, sources = (
             ACTIONS_TITLE,
             MEMORY_TITLE,
@@ -797,7 +936,7 @@ class AgenticLoop:
 Think out loud — express your inner thoughts naturally, as if talking to yourself. What do you notice? What do you want? What worries you? What interests you? Be specific and personal.
 
 YOUR STATE:
-- You are Agent {agent.id}. Others know you by this number, and it stands on everything you build.
+- You are Agent {agent.id}{self_named}. Others know you by this number, and it stands on everything you build.
 - Position: [{agent.position.x}, {agent.position.y}]
 - Needs: [{needs_str}] (these are your survival resources — when they drop low, your capabilities degrade. Gather resources from nearby tiles, then consume them from your inventory to restore needs.)
 - Capabilities: perception range {caps.perception_range:.1f}, movement speed {caps.movement_speed:.1f}
@@ -940,6 +1079,22 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                     reasoning=reason,
                 )
             )
+
+        # --- name_self ---
+        # The first line that offers a name; the one validator decides it
+        for line in as_written.splitlines():
+            offered, unreadable = _name_offered(line)
+            if offered is None and unreadable is None:
+                continue
+            actions.append(
+                Action(
+                    type=ActionType.NAME_SELF,
+                    self_name=normalise_name(offered) if offered is not None else None,
+                    problem=unreadable or name_problem(offered, agent, world_state),
+                    reasoning=reason,
+                )
+            )
+            break
 
         # --- update_plan ---
         plan_match = re.search(
@@ -2163,7 +2318,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
 
         # Record memory of this communication for the receiver
         receiver_memory = MemoryStore(receiver.memories, receiver.capabilities.memory_capacity)
-        receiver_memory.record_interaction(sender.id, truncated_msg, tick)
+        receiver_memory.record_interaction(sender.id, truncated_msg, tick, sender.name)
 
         # Update receiver's relationship with sender
         if sender.id not in receiver.relationships:
@@ -2205,10 +2360,11 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             type=EventType.RECEIVED_MESSAGE,
             tick=tick,
             agent_id=receiver.id,
-            data={
-                "sender_id": sender.id,
-                "content": content,
-            },
+            data=(
+                {"sender_id": sender.id, "sender_name": sender.name, "content": content}
+                if sender.name
+                else {"sender_id": sender.id, "content": content}
+            ),
         )
         world_state.events_this_tick.append(recv_event)
 
@@ -2391,7 +2547,10 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 parts.append(f"Structures here: {'; '.join(struct_descs[:3])}.")
 
         if vis_agents_list:
-            agent_strs = [f"Agent {a.id} at [{a.position.x}, {a.position.y}]" for a in vis_agents_list[:5]]
+            agent_strs = [
+                f"Agent {a.id}{calls_itself(a)} at [{a.position.x}, {a.position.y}]"
+                for a in vis_agents_list[:5]
+            ]
             parts.append(f"Nearby agents: {', '.join(agent_strs)}.")
 
         # Note critical needs
@@ -2440,6 +2599,34 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         if action.plan_steps:
             agent.plan = list(action.plan_steps)
             note_plan(agent, tick)
+
+    def _keep_told(self, agent: AgentState, told: list[str], tick: int) -> None:
+        """Keep for the agent what a step told it, when no later step of the turn can show it.
+
+        What an agent is told of a step is shown in the prompt of the step
+        after it. A turn that ends at that step, by the agent's own DONE or by
+        the step cap, would otherwise drop it.
+        """
+        if not told:
+            return
+        MemoryStore(agent.memories, agent.capabilities.memory_capacity).add(
+            MemoryEntry(tick=tick, summary=" ".join(told), importance=0.6)
+        )
+
+    def _set_name(self, agent: AgentState, action: Action) -> str | None:
+        """Give the agent the name it offered. None once it is named, else why not.
+
+        The validator decides it here once more, as it does everywhere: an
+        agent that already has a name keeps it, and a name another agent has
+        is not given, whoever asks.
+        """
+        if action.self_name is None:
+            return "A name needs a word or more."
+        problem = name_problem(action.self_name, agent, self.world_state)
+        if problem is not None:
+            return problem
+        agent.name = normalise_name(action.self_name)
+        return None
 
     def _apply_reflect(self, agent: AgentState, action: Action, tick: int) -> bool:
         """Keep the words of a REFLECT action for the agent. False when there were none."""

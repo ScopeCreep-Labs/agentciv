@@ -117,6 +117,7 @@ function snapshotToWorldState(raw: Record<string, unknown>): WorldStateResponse 
       current_action_type: currentAction?.type ?? null,
       inventory_count: inventory.length,
       needs_critical: needsCritical,
+      name: (agent.name as string | null) ?? null,
     });
   }
 
@@ -528,6 +529,7 @@ export function ReplayProvider({ children }: { children: ReactNode }) {
         current_action_type: actionSchema?.type ?? null,
         inventory_count: inventory.length,
         needs_critical: needsCritical,
+        name: (agent.name as string | null) ?? null,
         needs: { levels: needs.levels },
         capabilities: {
           perception_range: caps.perception_range,

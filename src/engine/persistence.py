@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from src.agents.continuity import read_goal_ticks
+from src.agents.naming import name_from_save
 from src.types import (
     Action,
     ActionType,
@@ -195,6 +196,7 @@ class SimulationEncoder(json.JSONEncoder):
                 "plan_set_tick": obj.plan_set_tick,
                 "plan_shapes": obj.plan_shapes,
                 "reflections": [asdict(kept) for kept in obj.reflections],
+                "name": obj.name,
                 "rules_established_count": obj.rules_established_count,
                 "recent_actions": obj.recent_actions,
                 "maslow_level": obj.maslow_level,
@@ -402,6 +404,7 @@ def _decode_agent(d: dict) -> AgentState:
             )
             for kept in d.get("reflections", [])
         ],
+        name=name_from_save(d.get("name")),
         rules_established_count=d.get("rules_established_count", 0),
         recent_actions=d.get("recent_actions", []),
         maslow_level=d.get("maslow_level", 1),

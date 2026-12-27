@@ -140,6 +140,7 @@ class ActionSchema(BaseModel):
     goal: str | None = None
     plan_steps: list[str] | None = None
     kept_words: str | None = None
+    self_name: str | None = None
     structure_type: str | None = None
     marker_message: str | None = None
     compose_targets: list[str] | None = None
@@ -185,6 +186,8 @@ class AgentSummary(BaseModel):
     current_action_type: str | None = None
     inventory_count: int = 0
     needs_critical: bool = False
+    # The name the agent gave itself, once; None while it is nameless
+    name: str | None = None
 
 
 class AgentDetailResponse(BaseModel):
@@ -203,6 +206,7 @@ class AgentDetailResponse(BaseModel):
     current_action_type: str | None = None
     inventory_count: int = 0
     needs_critical: bool = False
+    name: str | None = None
 
     # Detail-only fields
     needs: NeedsSchema

@@ -115,11 +115,18 @@ class MemoryStore:
         self.add(entry)
         return entry
 
-    def record_interaction(self, agent_id: int, message: str, tick: int) -> MemoryEntry:
-        """Record a communication event as a memory."""
+    def record_interaction(
+        self, agent_id: int, message: str, tick: int, name: str | None = None
+    ) -> MemoryEntry:
+        """Record a communication event as a memory.
+
+        A speaker that has given itself a name is remembered by it, beside
+        its number.
+        """
+        named = f" (calls itself {name})" if name else ""
         entry = MemoryEntry(
             tick=tick,
-            summary=f"Communicated with Agent {agent_id}: {message}",
+            summary=f"Communicated with Agent {agent_id}{named}: {message}",
             importance=0.6,
         )
         self.add(entry)
@@ -211,7 +218,8 @@ class MemoryStore:
             case EventType.RECEIVED_MESSAGE:
                 sender = data.get("sender_id", "unknown")
                 msg = data.get("content", "") or data.get("message", "")
-                return f"Received message from Agent {sender}: {msg}"
+                named = f" (calls itself {data['sender_name']})" if data.get("sender_name") else ""
+                return f"Received message from Agent {sender}{named}: {msg}"
             case EventType.PLAN_STEP_DUE:
                 step = data.get("next_step", "unknown")
                 remaining = data.get("remaining", "?")

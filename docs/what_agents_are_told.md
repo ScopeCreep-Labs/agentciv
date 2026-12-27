@@ -4,8 +4,8 @@ The decision prompt is the only channel between the engine and an agent.
 This note describes the parts of it that speak of the agent itself and of
 the world's rules, the records they rest on, and the rules they follow. It
 covers changes made after the twelve-agent run of December 2026, in
-`src/agents/drives.py`, `src/agents/continuity.py`, `src/agents/reflection.py`
-and `src/agents/world_rules.py`.
+`src/agents/drives.py`, `src/agents/continuity.py`, `src/agents/reflection.py`,
+`src/agents/naming.py` and `src/agents/world_rules.py`.
 
 Two principles run through all of it.
 
@@ -95,6 +95,72 @@ shown whole. The engine writes nothing there in its own voice, not even its
 fallback words when a model cannot be reached, and never rewrites a word.
 The look-back no longer writes "Periodic self-reflection moment." anywhere.
 
+## A name of its own
+
+An agent may give itself a name, once. It was given none, and nothing asks
+it to take one: the prompt's opening line, "You were not given a name, a
+role, or instructions on how to behave", stays true. The command is listed
+among the actions only while the agent is nameless, and its line neither
+suggests a name nor says that having one is better than not. With tools
+offered, the question that closes the prompt names the call beside the
+other calls that use no action, as it does for a kept thought, and stops
+doing so once the agent is named.
+
+`src/agents/naming.py` holds the one rule that decides every name,
+wherever it is offered: by a tool `name_self` with a `name` argument, or, in
+a reply of words, by a line `NAME_SELF "…"` (quoted in any letter case, or
+bare after the word in capitals; in lower case without quotes it is prose).
+Within quotes the first closing quote of its kind ends the name, and it
+ends the line or is followed only by space, one of `. , ; : ! ? …` or a
+mark of bold. A bare name is words: letters, digits, the marks that
+complete them, spaces, hyphens, underscores and full stops, with a mark
+of punctuation at either end ignored, and every word to the end of the
+line is the name. A line that
+begins with the word and a quote that is not a clean offer, or a bare line
+holding any other mark, is refused and told, never read as the name, so
+that no quote mark, bracket or trailing word can become the name. The word
+alone offers nothing and is told so; in lower case without quotes it is
+prose. With tools offered, only a call may name. The naming is a
+meta-action, as setting a goal is, and uses no step.
+
+A name is kept when, with whitespace evened, it is one line of one to forty
+characters holding a letter or a number and no mark that cannot be read
+(a control character, one that reorders text, or one that cannot be seen:
+a zero-width space, a directional mark, a soft hyphen; the marks that join
+letters in some scripts are kept), does not read as an address by number
+(a number in any of its forms, or one with the word "agent" before it,
+in any letter case, with or without anything after the number; the other
+spelling the reply parser accepts is refused in the same way), and no
+other agent alive has it in any letter case. A refused name changes
+nothing and does not use the one naming; the
+agent is told which rule it broke, "Your name_self call changed nothing:
+…", so that it may offer another. The name is judged once more at the
+moment it is set, since another agent's turn may have taken it while the
+reply was being handled; a refusal there is told the same way. A name once
+kept does not change: a later call changes nothing and is told so.
+
+What a step told the agent is shown in the prompt of the step after it. A
+turn that ends at that step, by the agent's own DONE or by the step cap,
+keeps it in the agent's memory instead, once; a step that asked for
+nothing but a refused name is a wait that says so, as a refused call is.
+
+The agent's number is never touched. It stays the way every command
+addresses an agent, the way the engine tells agents apart, and the way the
+records of lessons, markers and structures name them. From the step after
+naming, the agent's own line reads "You are Agent 7, and you have given
+yourself the name Ash. Others know you by this number, and it stands on
+everything you build." Another agent sees the name where it perceives or
+hears the agent in the present: in the list of nearby agents ("Agent 7
+(calls itself Ash) at …"), among its relationships, in the memory of a
+message ("Communicated with Agent 7 (calls itself Ash): …") and in the
+event of a message received and in the memories kept of it. The event
+carries the name only where the sender has one, so a message from a
+nameless agent is shown exactly as before. The console says a naming when
+it happens. The name is saved with the agent and loaded with it; a save
+from before this change loads with every agent nameless, and so does a
+name a save holds in any form the engine would not write. Each pattern
+that reads a name is flat, so that a line of many marks is read at once.
+
 ## The world's rules
 
 `src/agents/world_rules.py` builds the two blocks of fixed text from the
@@ -182,3 +248,9 @@ and not claimed.
   or more.
 - In the twelve-agent run no agent's plans repeated in shape, so the line on
   a plan's shape was silent for all of them.
+- A name is judged by rule, not by taste: nothing looks at what it means.
+  Only whitespace and letter case are evened, so two agents may hold names
+  that differ by one letter or by an accent.
+- The viewer shows a name on the map's label, in the inspector's heading and
+  in the feed's line for a naming. The feed's links and the rest of the API
+  keep the number.

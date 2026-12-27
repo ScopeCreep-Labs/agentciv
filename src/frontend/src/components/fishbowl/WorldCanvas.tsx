@@ -22,6 +22,7 @@ import {
 } from "react";
 import { useSimulation } from "../../hooks/useSimulation";
 import { useAnimation } from "../../hooks/useAnimation";
+import { agentLabel } from "./agentLabel";
 import type {
   WorldStateResponse,
   AgentSummary,
@@ -717,7 +718,7 @@ export default function WorldCanvas() {
         // Agent ID + descriptive label when zoomed in enough
         if (zoom >= 1.5) {
           ctx.save();
-          const label = getAgentLabel(agent);
+          const label = agentLabel(agent);
           const labelText = label ? `${agent.id} \u00B7 ${label}` : `${agent.id}`;
           ctx.font = `bold ${Math.round(9 / zoom)}px Inter, system-ui, sans-serif`;
           ctx.textAlign = "center";
@@ -1264,7 +1265,7 @@ function drawTooltip(
   canvasW: number,
   canvasH: number,
 ) {
-  const label = getAgentLabel(agent);
+  const label = agentLabel(agent);
   const lines = [
     label ? `Agent ${agent.id} \u2014 ${label}` : `Agent ${agent.id}`,
   ];
@@ -1349,22 +1350,4 @@ function getSpecColor(spec: string): string {
   if (s.includes("build")) return C.earth;
   if (s.includes("communicat") || s.includes("social")) return C.sky;
   return C.goldLight;
-}
-
-function getAgentLabel(agent: AgentSummary): string | null {
-  if (agent.specialisations.length > 0) {
-    const s = agent.specialisations[0].toLowerCase();
-    if (s.includes("gather")) return "Gatherer";
-    if (s.includes("build")) return "Builder";
-    if (s.includes("communicat") || s.includes("social")) return "Diplomat";
-    if (s.includes("compos")) return "Alchemist";
-    if (s.includes("innovat")) return "Inventor";
-    if (s.includes("explor") || s.includes("move")) return "Scout";
-    return "Specialist";
-  }
-  if (agent.needs_critical) return "Struggling";
-  if ((agent.curiosity ?? 0) > 0.8) return "Curious";
-  if (agent.wellbeing > 0.8 && agent.degradation_ratio < 0.2) return "Thriving";
-  if (agent.degradation_ratio > 0.6) return "Fading";
-  return null;
 }

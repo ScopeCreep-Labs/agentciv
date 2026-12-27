@@ -157,12 +157,16 @@ def _wait(config: SimulationConfig, tools: bool) -> str:
 
 
 def action_rules(
-    config: SimulationConfig, tools: bool, recipe_lines: list[str] | None = None
+    config: SimulationConfig,
+    tools: bool,
+    recipe_lines: list[str] | None = None,
+    named: bool = False,
 ) -> list[str]:
     """The lines of the block on actions, the known recipes' lines under BUILD.
 
     Each line whose action a configuration can switch off is said only where
-    it is on.
+    it is on. The command by which an agent gives itself a name is listed
+    only while it is nameless: once named, it can do nothing more.
     """
     lines = [
         (
@@ -217,6 +221,11 @@ def action_rules(
             "future self. It does not use your action."
         ),
     ]
+    if not named:
+        lines.append(
+            '- NAME_SELF "name": give yourself a name, once, that no other agent has in any '
+            "letter case. It does not use your action."
+        )
     if config.enable_composition:
         lines.append(
             "- COMPOSE structure1 + structure2: Combine two structures standing on your tile. "

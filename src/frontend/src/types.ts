@@ -21,6 +21,7 @@ export enum BusEventType {
   GOAL_SET = "goal_set",
   GOAL_COMPLETED = "goal_completed",
   PLAN_UPDATED = "plan_updated",
+  AGENT_NAMED = "agent_named",
   AGENTIC_TURN_END = "agentic_turn_end",
 
   // Communication
@@ -199,6 +200,8 @@ export interface AgentSummary {
   current_action_type: string | null;
   inventory_count: number;
   needs_critical: boolean;
+  // The name the agent gave itself, once; absent while it is nameless
+  name?: string | null;
 }
 
 export interface AgentDetailResponse {
@@ -214,6 +217,7 @@ export interface AgentDetailResponse {
   current_action_type: string | null;
   inventory_count: number;
   needs_critical: boolean;
+  name?: string | null;
 
   // Detail-only fields
   needs: NeedsSchema;
