@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 
+from src.agents.llm import is_fallback_reply
 from src.config import SimulationConfig
 from src.types import (
     BusEventType,
@@ -186,11 +187,15 @@ class MilestoneDetector:
             f"the milestone '{name}' just occurred at tick {tick}. "
             f"Write one sentence about what this means for the civilisation's development."
         )
+        plain = f"Milestone '{name}' reached at tick {tick}."
         try:
-            return await llm_client.call_llm(prompt)
+            commentary = await llm_client.call_llm(prompt)
         except Exception:
             logger.warning("Failed to generate commentary for milestone '%s'", name)
-            return f"Milestone '{name}' reached at tick {tick}."
+            return plain
+        if is_fallback_reply(commentary) or not commentary.strip():
+            return plain
+        return commentary
 
     # ------------------------------------------------------------------
     # Social milestone checks

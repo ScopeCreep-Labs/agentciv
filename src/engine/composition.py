@@ -29,6 +29,7 @@ from src.config import SimulationConfig
 from src.types import (
     AgentState,
     DiscoveredRecipe,
+    JudgeUnavailable,
     Structure,
     StructureType,
     WorldState,
@@ -58,22 +59,16 @@ async def attempt_composition(
 
     Returns:
         (output_name, description) if successful, None if failed.
+    Raises:
+        JudgeUnavailable: when the judge's reply holds neither a verdict nor
+            a complete result, so the attempt is neither a success nor a failure.
     """
     tile = world.get_tile(agent.position.x, agent.position.y)
     if tile is None:
         return None
 
     # Verify the structures exist on this tile
-    found_structures: list[Structure] = []
-    remaining_targets = list(targets)
-
-    for structure in tile.structures:
-        if structure.health <= 0:
-            continue
-        stype_val = structure.structure_type.value
-        if stype_val in remaining_targets:
-            found_structures.append(structure)
-            remaining_targets.remove(stype_val)
+    found_structures, remaining_targets = find_inputs(tile, list(targets))
 
     if remaining_targets:
         # Not all required structures are on this tile
@@ -123,6 +118,33 @@ async def attempt_composition(
 
     # Apply the recipe
     return _apply_recipe(agent, recipe, found_structures, tile, world_state)
+
+
+def structure_names(structure: Structure) -> set[str]:
+    """The names a structure answers to: its kind, and its own name if it has one."""
+    names = {structure.structure_type.value}
+    if structure.custom_name:
+        names.add(structure.custom_name.lower().replace(" ", "_"))
+    return names
+
+
+def find_inputs(tile: Any, targets: list[str]) -> tuple[list[Structure], list[str]]:
+    """Match each named target to a standing structure on the tile, one structure per target.
+
+    A target may name a kind (shelter) or a structure's own name (haven).
+    Returns the matched structures and the targets that found none.
+    """
+    found: list[Structure] = []
+    remaining = list(targets)
+    for structure in tile.structures:
+        if structure.health <= 0:
+            continue
+        for name in structure_names(structure):
+            if name in remaining:
+                found.append(structure)
+                remaining.remove(name)
+                break
+    return found, remaining
 
 
 def _find_recipe(
@@ -195,7 +217,7 @@ async def _evaluate_composition(
     "What does combining these existing things produce?"
 
     Returns (output_name, description) if the combination is meaningful,
-    None if it's not.
+    None if it's not. Raises JudgeUnavailable when the reply cannot be read.
     """
     # Build descriptions of the input structures
     input_descs: list[str] = []
@@ -247,7 +269,9 @@ _EFFECT_TYPE_TO_STRUCTURE = {
 def _parse_composition_response(response: str) -> Optional[tuple[str, str, str]]:
     """Parse the LLM's composition evaluation response.
 
-    Returns (name, effect, effect_type) or None.
+    Returns (name, effect, effect_type) if approved, None if rejected.
+    Raises JudgeUnavailable when the reply holds neither a verdict nor a
+    complete result.
     """
     text = response.strip()
 
@@ -270,4 +294,5 @@ def _parse_composition_response(response: str) -> Optional[tuple[str, str, str]]
         if name and effect:
             return name, effect, effect_type
 
-    return None
+    # Neither a verdict nor a complete result: the combination could not be judged
+    raise JudgeUnavailable(f"unreadable composition evaluation: {text[:80]!r}")

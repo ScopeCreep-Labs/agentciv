@@ -347,6 +347,17 @@ class Action:
     rule_text: Optional[str] = None                # PROPOSE_RULE: the rule content
     rule_id: Optional[int] = None                  # ACCEPT_RULE/IGNORE_RULE: which rule
     reasoning: str = ""                            # the agent's stated reason (from LLM)
+    # Set by the parser when the action cannot be carried out as written. The
+    # agent is told this instead of the action being executed.
+    problem: str | None = None
+
+
+class JudgeUnavailable(Exception):
+    """A judge's reply held neither a verdict nor a complete result.
+
+    Raised when an innovation or a composition cannot be evaluated, so that a
+    failed or unreadable model call is not mistaken for a rejection.
+    """
 
 
 # ---------------------------------------------------------------------------

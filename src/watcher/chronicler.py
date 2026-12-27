@@ -349,6 +349,9 @@ Write ONE observation. [Tick {tick}] prefix. Maximum two sentences. Find the spe
 
         try:
             result = await self.llm_client.call_llm(prompt)
+            if is_fallback_reply(result) or not result.strip():
+                # The call failed; say something true rather than record the placeholder
+                return self._generate_local_commentary(significance, tick_report, milestones, tick)
             # Ensure it starts with tick prefix
             if not result.strip().startswith(f"[Tick"):
                 result = f"[Tick {tick}] {result.strip()}"
@@ -416,7 +419,7 @@ Write in a warm, thoughtful, documentary voice. Not academic. Not corporate. Hum
         except Exception:
             logger.exception("Story generation failed")
             return self._local_story(milestones, ethical_flags)
-        if is_fallback_reply(story):
+        if is_fallback_reply(story) or not story.strip():
             logger.warning("The story could not be written: the model call failed")
             return self._local_story(milestones, ethical_flags)
         return story
@@ -517,7 +520,7 @@ Respond conversationally, as the agent. 2-3 sentences per answer. Be specific ab
             return f"{summary} (no LLM available)\n"
 
         reply = await self.llm_client.call_llm(prompt)
-        if is_fallback_reply(reply):
+        if is_fallback_reply(reply) or not reply.strip():
             logger.warning("Agent %d could not be interviewed: the model call failed", agent_id)
             return f"{summary}\n(The agent could not respond: the model call failed.)\n"
         return reply

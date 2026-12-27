@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 
+from src.agents.llm import is_fallback_reply
 from src.config import SimulationConfig
 from src.types import WorldState
 
@@ -145,15 +146,19 @@ Write 2-3 paragraphs summarising what is happening in this civilisation. Focus o
 
 Write in the voice of a thoughtful, engaged observer. Be specific, not generic. If nothing dramatic happened, note the quiet persistence or stagnation honestly."""
 
+    plain = (
+        f"[Watcher] Ticks {first_tick}-{last_tick}: "
+        f"{pop.get('total', 0)} agents, "
+        f"{structs.get('total', 0)} structures, "
+        f"avg wellbeing {pop.get('avg_wellbeing', 0):.2f}. "
+        f"(Narrative generation failed — LLM unavailable.)"
+    )
     try:
         narrative = await llm_client.call_llm(prompt)
-        return narrative
     except Exception:
         logger.exception("Narrative generation failed")
-        return (
-            f"[Watcher] Ticks {first_tick}-{last_tick}: "
-            f"{pop.get('total', 0)} agents, "
-            f"{structs.get('total', 0)} structures, "
-            f"avg wellbeing {pop.get('avg_wellbeing', 0):.2f}. "
-            f"(Narrative generation failed — LLM unavailable.)"
-        )
+        return plain
+    if is_fallback_reply(narrative) or not narrative.strip():
+        logger.warning("Narrative generation failed: the model call did not answer")
+        return plain
+    return narrative

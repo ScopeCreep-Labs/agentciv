@@ -27,6 +27,7 @@ from src.types import (
     BusEventType,
     Event,
     EventBus,
+    JudgeUnavailable,
     MemoryEntry,
     Message,
     Position,
@@ -87,7 +88,7 @@ _DIRECTION_MAP: dict[str, tuple[int, int]] = {
 # north" or 'COMMUNICATE "hello" to Entity 3'
 _CLOSING_ACTION_LINE = re.compile(
     r"\W*(?:action:?)?\W*(?:propose_rule|accept_rule|ignore_rule|compose|propose_innovation|"
-    r"build|consume|store|repair|give|read_marker|read\s+marker|communicate|say|tell|"
+    r"build|consume|store|repair|give|read_marker|read\s+marker|communicate|say|tell|ask|"
     r"send\s+message|gather|move|wait)\b",
     re.IGNORECASE,
 )
@@ -100,6 +101,42 @@ def _sign(n: int) -> int:
     elif n < 0:
         return -1
     return 0
+
+
+def _entities(ids: list[int]) -> str:
+    """Name agents in prose: "Entity 4", "Entities 1 and 2", "Entities 1, 2 and 3"."""
+    if not ids:
+        return "Nobody"
+    if len(ids) == 1:
+        return f"Entity {ids[0]}"
+    return f"Entities {', '.join(str(agent_id) for agent_id in ids[:-1])} and {ids[-1]}"
+
+
+_TALK_VERB = r"(?:communicate|say|tell|send\s+message)"
+
+# A quoted message, closed by the mark that opened it so that an apostrophe
+# inside ("I've found water") does not end it. The backreference counts from
+# the start of the whole pattern, so a quote that follows a captured target
+# group needs the second form.
+_QUOTED = r'(["\'])(.+?)\1'
+_QUOTED_AFTER_TARGET = r'(["\'])(.+?)\2'
+
+# A quoted message addressed to an entity, in each of the ways agents write it.
+# With each pattern go the group numbers of its message and its target.
+_ADDRESSED_MESSAGES = (
+    (rf'{_TALK_VERB}\s*[:]?\s*{_QUOTED}\s+to\s+(?:entity|agent)\s*(\d+)', (2, 3)),
+    (rf'{_TALK_VERB}\s+to\s+(?:entity|agent)\s*(\d+)\s*[:]?\s*{_QUOTED_AFTER_TARGET}', (3, 1)),
+    (rf'(?:{_TALK_VERB}|ask)\s+(?:entity|agent)\s*(\d+)\s*[:]?\s*{_QUOTED_AFTER_TARGET}', (3, 1)),
+)
+
+
+def _message_to_entity(text: str) -> tuple[str | None, int]:
+    """The quoted message an agent addresses to an entity, and that entity's id."""
+    for pattern, (message_group, target_group) in _ADDRESSED_MESSAGES:
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            return match.group(message_group).strip(), int(match.group(target_group))
+    return None, -1
 
 
 # ======================================================================
@@ -237,23 +274,31 @@ class AgenticLoop:
             if physical_action is None:
                 continue
 
-            # Execute the physical action on the world
-            action_feedback, build_succeeded = await self._execute_action(agent, physical_action, world, world_state)
+            # Execute the physical action on the world. An action the parser
+            # could not read is reported and not executed.
+            unreadable = physical_action.problem is not None
+            if unreadable:
+                action_feedback, build_succeeded = physical_action.problem, False
+            else:
+                action_feedback, build_succeeded = await self._execute_action(
+                    agent, physical_action, world, world_state
+                )
             actions_taken.append(physical_action)
 
             # Track activity for specialisation and drives
-            update_drive_tracking(agent, physical_action.type.value)
-            new_spec = record_activity(agent, physical_action.type.value, self.config)
-            if new_spec:
-                await self.bus.emit(BusEvent(
-                    type=BusEventType.SPECIALISATION_GAINED,
-                    tick=tick,
-                    agent_id=agent.id,
-                    data={
-                        "activity": new_spec,
-                        "count": agent.activity_counts.get(new_spec, 0),
-                    },
-                ))
+            if not unreadable:
+                update_drive_tracking(agent, physical_action.type.value)
+                new_spec = record_activity(agent, physical_action.type.value, self.config)
+                if new_spec:
+                    await self.bus.emit(BusEvent(
+                        type=BusEventType.SPECIALISATION_GAINED,
+                        tick=tick,
+                        agent_id=agent.id,
+                        data={
+                            "activity": new_spec,
+                            "count": agent.activity_counts.get(new_spec, 0),
+                        },
+                    ))
 
             # Emit ACTION_TAKEN
             await self.bus.emit(BusEvent(
@@ -277,7 +322,7 @@ class AgenticLoop:
                         "position": {"x": agent.position.x, "y": agent.position.y},
                     },
                 ))
-            elif physical_action.type == ActionType.CONSUME:
+            elif physical_action.type == ActionType.CONSUME and not action_feedback:
                 await self.bus.emit(BusEvent(
                     type=BusEventType.RESOURCE_CONSUMED,
                     tick=tick,
@@ -693,6 +738,9 @@ What are you thinking? What do you do next?"""
         """First-match parse of a text: meta-actions, then the first physical
         action category (in a fixed order) that appears anywhere in it."""
         text = response.strip()
+        # Models sometimes type curly quotes; read them as straight ones
+        for curly, straight in (("\u201c", '"'), ("\u201d", '"'), ("\u2018", "'"), ("\u2019", "'")):
+            text = text.replace(curly, straight)
         text_lower = text.lower()
         actions: list[Action] = []
 
@@ -904,50 +952,32 @@ What are you thinking? What do you do next?"""
         comm_message: str | None = None
         comm_target_id: int = -1
 
-        # Priority 1: Quoted message to specific entity
-        # "Entity 8: 'Hey there!'" or "communicate 'hello' to entity 7"
-        quoted_target = re.search(
-            r'(?:communicate|say|tell|send\s+message)\s+["\'](.+?)["\']\s+to\s+(?:entity|agent)\s*(\d+)',
-            text, re.IGNORECASE,
-        )
-        if not quoted_target:
-            quoted_target = re.search(
-                r'(?:communicate|say|tell|send\s+message)\s+to\s+(?:entity|agent)\s*(\d+)\s*[:]\s*["\'](.+?)["\']',
-                text, re.IGNORECASE,
-            )
-            if quoted_target:
-                # Swap groups — target is group 1, message is group 2 in this pattern
-                comm_target_id = int(quoted_target.group(1))
-                comm_message = quoted_target.group(2).strip()
-                quoted_target = True  # signal we found it
+        # Priority 1: Quoted message to a specific entity, however it is written
+        comm_message, comm_target_id = _message_to_entity(text)
 
-        if quoted_target and comm_message is None:
-            comm_message = quoted_target.group(1).strip()
-            comm_target_id = int(quoted_target.group(2))
-
-        # Priority 2: Quoted message (no target)
+        # Priority 2: Quoted message (no target), with or without a colon after the verb
         if comm_message is None:
             quoted_broad = re.search(
-                r'(?:communicate|say|tell)\s+["\'](.+?)["\']',
+                rf'{_TALK_VERB}\s*[:]?\s*{_QUOTED}',
                 text, re.IGNORECASE,
             )
             if quoted_broad:
-                comm_message = quoted_broad.group(1).strip()
+                comm_message = quoted_broad.group(2).strip()
 
         # Priority 3: "Entity N: message" pattern (agents naturally format this way)
         if comm_message is None:
             entity_msg = re.search(
-                r'(?:entity|agent)\s*(\d+)\s*[:]\s*["\'](.+?)["\']',
+                rf'(?:entity|agent)\s*(\d+)\s*[:]\s*{_QUOTED_AFTER_TARGET}',
                 text, re.IGNORECASE,
             )
             if entity_msg:
                 comm_target_id = int(entity_msg.group(1))
-                comm_message = entity_msg.group(2).strip()
+                comm_message = entity_msg.group(3).strip()
 
         # Priority 4: Unquoted "communicate X to entity N"
         if comm_message is None:
             unquoted_target = re.search(
-                r'(?:communicate|say|tell|send\s+message)\s+(.+?)\s+to\s+(?:entity|agent)\s*(\d+)',
+                rf'{_TALK_VERB}\s+(.+?)\s+to\s+(?:entity|agent)\s*(\d+)',
                 text, re.IGNORECASE,
             )
             if unquoted_target:
@@ -957,18 +987,6 @@ What are you thinking? What do you do next?"""
                     comm_message = msg
                     comm_target_id = int(unquoted_target.group(2))
 
-        # Priority 5: Unquoted "communicate X" broadcast (most permissive)
-        if comm_message is None:
-            unquoted_broad = re.search(
-                r'(?:communicate|say|tell)\s+(.+?)\s*$',
-                text, re.IGNORECASE | re.MULTILINE,
-            )
-            if unquoted_broad:
-                msg = unquoted_broad.group(1).strip().rstrip(".")
-                # Filter out reasoning fragments that start with prepositions/pronouns
-                if not re.match(r'^(with|about|before|after|but|more|that|this|it|them|something)\b', msg.lower()):
-                    comm_message = msg
-
         if comm_message:
             actions.append(Action(
                 type=ActionType.COMMUNICATE,
@@ -977,6 +995,19 @@ What are you thinking? What do you do next?"""
                 reasoning=text[:200],
             ))
             return actions
+
+        # The line sets out to speak but holds no readable message. It used to
+        # become a broadcast of whatever followed the verb, or a silent wait.
+        if re.match(rf'\s*(?:{_TALK_VERB}|ask)\b', text, re.IGNORECASE):
+            return [Action(
+                type=ActionType.COMMUNICATE,
+                problem=(
+                    'You tried to speak but your message could not be understood. '
+                    'Put it in quotes: COMMUNICATE "your message" '
+                    '(or COMMUNICATE "your message" to Entity N).'
+                ),
+                reasoning=text[:200],
+            )]
 
         # --- gather ---
         # Only match valid resource types — prevents "gather some" / "gather everything" garbage
@@ -1085,30 +1116,38 @@ What are you thinking? What do you do next?"""
         build_succeeded = False
 
         if action.type == ActionType.MOVE:
-            pos_before = (agent.position.x, agent.position.y)
-            self._execute_move(agent, action, world)
-            if (agent.position.x, agent.position.y) == pos_before:
-                dir_name = _direction_name(action.direction) if action.direction else "that direction"
-                feedback = f"You tried to move {dir_name} but couldn't — the terrain is impassable or you've reached the world boundary."
+            dir_name = _direction_name(action.direction) if action.direction else "that direction"
+            stopped, ground = self._execute_move(agent, action, world)
+            if stopped == "boundary":
+                feedback = f"You tried to move {dir_name} but the world ends that way."
+            elif stopped == "impassable":
+                feedback = f"You tried to move {dir_name} but the ground there is impassable."
+            elif stopped == "slow":
+                feedback = (
+                    f"You set off {dir_name} but the {ground} ground is slow and you did not get "
+                    "there this time. Slow ground can take several attempts."
+                )
 
         elif action.type == ActionType.GATHER:
             inv_before = len(agent.inventory)
-            tile = world.get_tile(agent.position.x, agent.position.y)
-            gather_bonus = get_gathering_bonus(tile) if tile else 1.0
-            self._execute_gather(agent, action, world)
+            from_storage = self._execute_gather(agent, action, world)
             if len(agent.inventory) > inv_before:
-                bonus_note = f" (gathering boosted by {gather_bonus:.0%} from nearby innovation)" if gather_bonus > 1.01 else ""
-                ms.add(MemoryEntry(tick=tick, summary=f"Gathered {action.resource_type} at ({agent.position.x}, {agent.position.y}){bonus_note}", importance=0.4))
-                if gather_bonus > 1.01:
-                    feedback = f"You gathered {action.resource_type}. The nearby innovation structure boosted your yield by {gather_bonus - 1.0:.0%}!"
+                carrying = f" ({len(agent.inventory)}/{self.config.agent_carry_capacity})"
+                if from_storage:
+                    feedback = (
+                        f"You took {action.resource_type} from the storage on this tile into "
+                        f"your inventory. Carrying: {', '.join(agent.inventory)}{carrying}."
+                    )
+                else:
+                    where = f"({agent.position.x}, {agent.position.y})"
+                    ms.add(MemoryEntry(tick=tick, summary=f"Gathered {action.resource_type} at {where}", importance=0.4))
             elif len(agent.inventory) >= self.config.agent_carry_capacity:
                 feedback = f"You tried to gather {action.resource_type} but your inventory is full ({len(agent.inventory)}/{self.config.agent_carry_capacity}). Consume or store resources first."
             else:
                 feedback = f"You tried to gather {action.resource_type} but there is none available on this tile. Try moving to a different location."
 
         elif action.type == ActionType.COMMUNICATE:
-            self._execute_communicate(agent, action, world_state)
-            # Memory recording is handled inside _deliver_message
+            feedback = self._execute_communicate(agent, action, world_state)
 
         elif action.type == ActionType.BUILD:
             build_succeeded = self._execute_build(agent, action, world, world_state)
@@ -1142,23 +1181,19 @@ What are you thinking? What do you do next?"""
             self._execute_read_marker(agent, action, world, world_state)
 
         elif action.type == ActionType.COMPOSE:
-            await self._execute_compose(agent, action, world, world_state)
-            # Memory recording is handled inside _execute_compose
+            feedback = await self._execute_compose(agent, action, world, world_state)
 
         elif action.type == ActionType.PROPOSE_INNOVATION:
-            await self._execute_propose_innovation(agent, action, world, world_state)
-            # Memory recording is handled inside _execute_propose_innovation
+            feedback = await self._execute_propose_innovation(agent, action, world, world_state)
 
         elif action.type == ActionType.PROPOSE_RULE:
-            await self._execute_propose_rule(agent, action, world_state)
-            if action.rule_text:
-                ms.add(MemoryEntry(tick=tick, summary=f"Proposed collective rule: {action.rule_text[:80]}", importance=0.7))
+            feedback = await self._execute_propose_rule(agent, action, world_state)
 
         elif action.type == ActionType.ACCEPT_RULE:
-            await self._execute_accept_rule(agent, action, world_state)
+            feedback = await self._execute_accept_rule(agent, action, world_state)
 
         elif action.type == ActionType.IGNORE_RULE:
-            await self._execute_ignore_rule(agent, action, world_state)
+            feedback = await self._execute_ignore_rule(agent, action, world_state)
 
         elif action.type == ActionType.GIVE:
             give_feedback = self._execute_give(agent, action, world_state)
@@ -1206,10 +1241,15 @@ What are you thinking? What do you do next?"""
         agent: AgentState,
         action: Action,
         world: World,
-    ) -> None:
-        """Move the agent in the specified direction, respecting terrain and path effects."""
+    ) -> tuple[str | None, str | None]:
+        """Move the agent in the given direction if the ground lets it.
+
+        Returns (None, None) when the agent moved. Otherwise returns why it
+        stayed ("boundary", "impassable" or "slow") and, for slow ground, the
+        terrain it tried to enter.
+        """
         if action.direction is None:
-            return
+            return "impassable", None
 
         dx, dy = action.direction
         new_x = agent.position.x + dx
@@ -1217,12 +1257,12 @@ What are you thinking? What do you do next?"""
 
         # Bounds check
         if not world.in_bounds(new_x, new_y):
-            return
+            return "boundary", None
 
         # Terrain movement cost (with path structure bonus)
         target_tile = world.get_tile(new_x, new_y)
         if target_tile is None:
-            return
+            return "impassable", None
 
         terrain_name = target_tile.terrain.value
         base_cost = self.config.movement_cost.get(terrain_name, 1)
@@ -1231,34 +1271,35 @@ What are you thinking? What do you do next?"""
 
         move_bonus = get_efficiency_bonus(agent, "move", self.config)
         effective_speed = agent.capabilities.movement_speed * move_bonus
-        if effective_speed / cost >= 1.0:
+        chance = effective_speed / cost if cost > 0 else 1.0
+        if chance >= 1.0 or self._rng.random() < chance:
             agent.position = Position(new_x, new_y)
-        else:
-            # Probabilistic movement
-            if self._rng.random() < (effective_speed / cost):
-                agent.position = Position(new_x, new_y)
+            return None, None
+        return "slow", terrain_name
 
     def _execute_gather(
         self,
         agent: AgentState,
         action: Action,
         world: World,
-    ) -> None:
+    ) -> bool:
         """Gather a resource from the current tile into inventory.
 
         Resources go to inventory, not directly to needs. Also checks
         storage structures if tile resources are depleted.
         Specialisation bonus: gathering specialists deplete more efficiently.
+
+        Returns True when the resource came out of a storage on the tile.
         """
         if action.resource_type is None:
-            return
+            return False
 
         # Check inventory capacity
         if len(agent.inventory) >= self.config.agent_carry_capacity:
             logger.debug(
                 "Agent %d inventory full, cannot gather", agent.id,
             )
-            return
+            return False
 
         # Specialisation bonus: gathering specialists extract more
         bonus = get_efficiency_bonus(agent, "gather", self.config)
@@ -1286,7 +1327,7 @@ What are you thinking? What do you do next?"""
                 agent.id, action.resource_type,
                 len(agent.inventory), self.config.agent_carry_capacity,
             )
-            return
+            return False
 
         # Try storage structures on the tile
         from src.engine.structures import retrieve_from_storage
@@ -1297,38 +1338,55 @@ What are you thinking? What do you do next?"""
                 "Agent %d took %s from storage -> inventory",
                 agent.id, action.resource_type,
             )
+            return True
+        return False
 
     def _execute_communicate(
         self,
         agent: AgentState,
         action: Action,
         world_state: WorldState,
-    ) -> None:
-        """Send a message from agent to target (or broadcast)."""
-        if action.message is None:
-            return
+    ) -> str:
+        """Send the agent's message to its target, or to everyone in earshot.
+
+        Returns "" when at least one entity heard it, otherwise a sentence
+        saying why nothing was sent.
+        """
+        message = action.message
+        if message is None or not message.strip():
+            return "You tried to speak but your message was empty."
+
+        comm_bonus = get_efficiency_bonus(agent, "communicate", self.config)
+        reach = self.config.agent_communication_range * comm_bonus
 
         target_id = action.target_agent_id
-        config = self.config
-        tick = world_state.tick
+        if target_id is not None and target_id != -1:
+            target = world_state.agents.get(target_id)
+            if target is None:
+                return f"Entity {target_id} does not exist. Nothing was sent."
+            if target is agent:
+                return (
+                    "That is you. Name another entity, "
+                    "or leave the target out to speak to everyone nearby."
+                )
+            distance = agent.position.distance_to(target.position)
+            if distance > reach:
+                return (
+                    f"Entity {target_id} is out of earshot ({distance:.0f} tiles away; "
+                    f"your voice carries {reach:g}). Nothing was sent. Move closer first."
+                )
+            self._deliver_message(agent, target, message, world_state)
+            return ""
 
-        if target_id is not None and target_id == -1:
-            # Broadcast to all agents in communication range
-            nearby = self._get_agents_in_comm_range(agent, world_state)
-            for other in nearby:
-                self._deliver_message(agent, other, action.message, world_state)
-        elif target_id is not None and target_id in world_state.agents:
-            # Direct message to specific agent
-            target = world_state.agents[target_id]
-            comm_bonus = get_efficiency_bonus(agent, "communicate", self.config)
-            effective_range = config.agent_communication_range * comm_bonus
-            if agent.position.distance_to(target.position) <= effective_range:
-                self._deliver_message(agent, target, action.message, world_state)
-        else:
-            # No valid target — broadcast
-            nearby = self._get_agents_in_comm_range(agent, world_state)
-            for other in nearby:
-                self._deliver_message(agent, other, action.message, world_state)
+        nearby = self._get_agents_in_comm_range(agent, world_state)
+        if not nearby:
+            return (
+                f"Nobody is within earshot (your voice carries {reach:g} tiles). "
+                "Nothing was sent."
+            )
+        for other in nearby:
+            self._deliver_message(agent, other, message, world_state)
+        return ""
 
     def _execute_build(
         self,
@@ -1531,10 +1589,12 @@ What are you thinking? What do you do next?"""
         agent: AgentState,
         action: Action,
         world_state: WorldState,
-    ) -> None:
-        """Propose a new collective rule."""
-        if not self.config.enable_collective_rules or not action.rule_text:
-            return
+    ) -> str:
+        """Propose a new collective rule. Returns what to tell the agent."""
+        if not self.config.enable_collective_rules:
+            return "Collective rules are not part of this world."
+        if not action.rule_text:
+            return "You tried to propose a rule but gave no wording."
 
         from src.types import CollectiveRule
         rule = CollectiveRule(
@@ -1560,72 +1620,103 @@ What are you thinking? What do you do next?"""
             summary=f"Proposed collective rule: \"{rule.text}\"",
             importance=0.8,
         ))
+        return (
+            f'You proposed a rule: "{rule.text}". It is rule #{rule.rule_id}. '
+            f"Others can ACCEPT_RULE #{rule.rule_id} or IGNORE_RULE #{rule.rule_id}."
+        )
 
     async def _execute_accept_rule(
         self,
         agent: AgentState,
         action: Action,
         world_state: WorldState,
-    ) -> None:
-        """Accept a proposed collective rule."""
-        if not self.config.enable_collective_rules or action.rule_id is None:
-            return
+    ) -> str:
+        """Accept a proposed collective rule. Returns what to tell the agent."""
+        if not self.config.enable_collective_rules:
+            return "Collective rules are not part of this world."
+        if action.rule_id is None:
+            return "You tried to vote on a rule but did not say which."
 
         rule = self._find_rule(action.rule_id, world_state)
         if rule is None:
-            return
+            return f"There is no rule #{action.rule_id}. {self._describe_rules(world_state)}"
+        if agent.id in rule.accepted_by:
+            return f"You had already accepted rule #{rule.rule_id}."
+        if agent.id in rule.ignored_by:
+            return f"You had already ignored rule #{rule.rule_id}, so your vote stands."
 
-        if agent.id not in rule.accepted_by and agent.id not in rule.ignored_by:
-            rule.accepted_by.append(agent.id)
+        rule.accepted_by.append(agent.id)
 
+        await self.bus.emit(BusEvent(
+            type=BusEventType.RULE_ACCEPTED,
+            tick=world_state.tick,
+            agent_id=agent.id,
+            data={"rule_id": rule.rule_id, "adoption_rate": rule.adoption_rate},
+        ))
+        # Record acceptance as memory
+        memory_store = MemoryStore(agent.memories, agent.capabilities.memory_capacity)
+        memory_store.add(MemoryEntry(
+            tick=world_state.tick,
+            summary=f"Accepted rule #{rule.rule_id}: \"{rule.text}\"",
+            importance=0.6,
+        ))
+
+        told = (
+            f'You accepted rule #{rule.rule_id}: "{rule.text}". '
+            f"{len(rule.accepted_by)} of {len(world_state.agents)} entities have accepted it."
+        )
+
+        # Check if rule just became established
+        if not rule.established and rule.adoption_rate >= self.config.rule_establishment_threshold:
+            rule.established = True
+            # Credit the proposer
+            proposer = world_state.agents.get(rule.proposed_by)
+            if proposer is not None:
+                proposer.rules_established_count += 1
             await self.bus.emit(BusEvent(
-                type=BusEventType.RULE_ACCEPTED,
+                type=BusEventType.RULE_ESTABLISHED,
                 tick=world_state.tick,
                 agent_id=agent.id,
-                data={"rule_id": rule.rule_id, "adoption_rate": rule.adoption_rate},
+                data={
+                    "rule_id": rule.rule_id,
+                    "text": rule.text,
+                    "adoption_rate": rule.adoption_rate,
+                },
             ))
-            # Record acceptance as memory
-            memory_store = MemoryStore(agent.memories, agent.capabilities.memory_capacity)
-            memory_store.add(MemoryEntry(
-                tick=world_state.tick,
-                summary=f"Accepted rule #{rule.rule_id}: \"{rule.text}\"",
-                importance=0.6,
-            ))
-
-            # Check if rule just became established
-            if not rule.established and rule.adoption_rate >= self.config.rule_establishment_threshold:
-                rule.established = True
-                # Credit the proposer
-                proposer = world_state.agents.get(rule.proposed_by)
-                if proposer is not None:
-                    proposer.rules_established_count += 1
-                await self.bus.emit(BusEvent(
-                    type=BusEventType.RULE_ESTABLISHED,
-                    tick=world_state.tick,
-                    agent_id=agent.id,
-                    data={
-                        "rule_id": rule.rule_id,
-                        "text": rule.text,
-                        "adoption_rate": rule.adoption_rate,
-                    },
-                ))
+            told += " It is now an established norm."
+        return told
 
     async def _execute_ignore_rule(
         self,
         agent: AgentState,
         action: Action,
         world_state: WorldState,
-    ) -> None:
-        """Explicitly ignore a proposed collective rule."""
-        if not self.config.enable_collective_rules or action.rule_id is None:
-            return
+    ) -> str:
+        """Explicitly ignore a proposed collective rule. Returns what to tell the agent."""
+        if not self.config.enable_collective_rules:
+            return "Collective rules are not part of this world."
+        if action.rule_id is None:
+            return "You tried to vote on a rule but did not say which."
 
         rule = self._find_rule(action.rule_id, world_state)
         if rule is None:
-            return
+            return f"There is no rule #{action.rule_id}. {self._describe_rules(world_state)}"
+        if agent.id in rule.ignored_by:
+            return f"You had already ignored rule #{rule.rule_id}."
+        if agent.id in rule.accepted_by:
+            return f"You had already accepted rule #{rule.rule_id}, so your vote stands."
 
-        if agent.id not in rule.accepted_by and agent.id not in rule.ignored_by:
-            rule.ignored_by.append(agent.id)
+        rule.ignored_by.append(agent.id)
+        return f"You ignored rule #{rule.rule_id}."
+
+    def _describe_rules(self, world_state: WorldState) -> str:
+        """The proposed rules, for an agent that named one that does not exist."""
+        if not world_state.collective_rules:
+            return "No rules have been proposed yet."
+        listed = ", ".join(
+            f'#{rule.rule_id} "{rule.text}"' for rule in world_state.collective_rules
+        )
+        return f"Rules that exist: {listed}."
 
     def _find_rule(self, rule_id: int, world_state: WorldState) -> Any:
         """Find a collective rule by ID."""
@@ -1644,20 +1735,51 @@ What are you thinking? What do you do next?"""
         action: Action,
         world: World,
         world_state: WorldState,
-    ) -> None:
-        """Attempt to compose structures on the current tile."""
-        if not self.config.enable_composition or not action.compose_targets:
-            return
+    ) -> str:
+        """Try to compose structures on the current tile. Returns what to tell the agent."""
+        if not self.config.enable_composition:
+            return "Combining structures is not part of this world."
+        if not action.compose_targets:
+            return "You tried to compose but did not say which structures."
 
-        from src.engine.composition import attempt_composition
-        result = await attempt_composition(
-            agent=agent,
-            targets=action.compose_targets,
-            world=world,
-            world_state=world_state,
-            config=self.config,
-            llm_client=self.llm_client,
-        )
+        tried = " + ".join(action.compose_targets)
+        tile = world.get_tile(agent.position.x, agent.position.y)
+        if tile is None:
+            return f"You tried to compose {tried} but there is nothing here to combine."
+
+        # The same matching the engine uses, so the message and the outcome agree:
+        # a target names a kind or a structure's own name, one structure per target
+        from src.engine.composition import attempt_composition, find_inputs, structure_names
+        found, missing = find_inputs(tile, action.compose_targets)
+        if missing:
+            problems = []
+            for target in missing:
+                if any(target in structure_names(s) for s in found):
+                    problems.append(f"only one {target}")
+                else:
+                    problems.append(f"no {target}")
+            return (
+                f"You tried to compose {tried} but there is "
+                f"{' and '.join(problems)} on this tile."
+            )
+
+        try:
+            result = await attempt_composition(
+                agent=agent,
+                targets=action.compose_targets,
+                world=world,
+                world_state=world_state,
+                config=self.config,
+                llm_client=self.llm_client,
+            )
+        except JudgeUnavailable:
+            logger.warning(
+                "Agent %d: composition of %s could not be judged", agent.id, action.compose_targets,
+            )
+            return (
+                f"You tried to compose {tried} but it could not be judged just now. "
+                "Try again later."
+            )
 
         if result is not None:
             recipe_name, description = result
@@ -1678,20 +1800,22 @@ What are you thinking? What do you do next?"""
                 summary=f"Combined {' + '.join(action.compose_targets)} to create {recipe_name}: {description}",
                 importance=0.9,
             ))
-        else:
-            await self.bus.emit(BusEvent(
-                type=BusEventType.COMPOSITION_FAILED,
-                tick=world_state.tick,
-                agent_id=agent.id,
-                data={"inputs": action.compose_targets},
-            ))
-            # Record failed attempt as memory
-            memory_store = MemoryStore(agent.memories, agent.capabilities.memory_capacity)
-            memory_store.add(MemoryEntry(
-                tick=world_state.tick,
-                summary=f"Tried to combine {' + '.join(action.compose_targets)} but it didn't work.",
-                importance=0.5,
-            ))
+            return f"You combined {tried} into {recipe_name}: {description.rstrip('.')}."
+
+        await self.bus.emit(BusEvent(
+            type=BusEventType.COMPOSITION_FAILED,
+            tick=world_state.tick,
+            agent_id=agent.id,
+            data={"inputs": action.compose_targets},
+        ))
+        # Record failed attempt as memory
+        memory_store = MemoryStore(agent.memories, agent.capabilities.memory_capacity)
+        memory_store.add(MemoryEntry(
+            tick=world_state.tick,
+            summary=f"Tried to combine {' + '.join(action.compose_targets)} but it didn't work.",
+            importance=0.5,
+        ))
+        return f"You tried to compose {tried} but the combination produced nothing new."
 
     # ------------------------------------------------------------------
     # Innovation execution
@@ -1703,20 +1827,33 @@ What are you thinking? What do you do next?"""
         action: Action,
         world: World,
         world_state: WorldState,
-    ) -> None:
-        """Propose and evaluate an entirely new structure type."""
-        if not self.config.enable_innovation or not action.innovation_description:
-            return
+    ) -> str:
+        """Propose and evaluate an entirely new structure type. Returns what to tell the agent."""
+        if not self.config.enable_innovation:
+            return "Inventing new structures is not part of this world."
+        if not action.innovation_description:
+            return "You tried to propose an innovation but did not say what."
 
+        described = f'"{action.innovation_description}"'
         from src.agents.innovation import evaluate_innovation, register_innovation
-        result = await evaluate_innovation(
-            agent=agent,
-            description=action.innovation_description,
-            world=world,
-            world_state=world_state,
-            config=self.config,
-            llm_client=self.llm_client,
-        )
+        try:
+            result = await evaluate_innovation(
+                agent=agent,
+                description=action.innovation_description,
+                world=world,
+                world_state=world_state,
+                config=self.config,
+                llm_client=self.llm_client,
+            )
+        except JudgeUnavailable:
+            logger.warning(
+                "Agent %d: innovation %r could not be judged",
+                agent.id, action.innovation_description,
+            )
+            return (
+                f"You proposed an innovation, {described}, but it could not be judged just now. "
+                "Try again later."
+            )
 
         if result is not None:
             name, effect_desc, recipe, effect_type = result
@@ -1742,20 +1879,29 @@ What are you thinking? What do you do next?"""
                 summary=f"Invented {name}: {effect_desc}. Requires: {', '.join(recipe)}.",
                 importance=0.9,
             ))
-        else:
-            await self.bus.emit(BusEvent(
-                type=BusEventType.INNOVATION_FAILED,
-                tick=world_state.tick,
-                agent_id=agent.id,
-                data={"description": action.innovation_description},
-            ))
-            # Record failed innovation as memory
-            memory_store = MemoryStore(agent.memories, agent.capabilities.memory_capacity)
-            memory_store.add(MemoryEntry(
-                tick=world_state.tick,
-                summary=f"Proposed innovation '{action.innovation_description}' but it wasn't feasible.",
-                importance=0.6,
-            ))
+            return (
+                f"You invented {name}: {effect_desc.rstrip('.')}. "
+                f"It takes {', '.join(recipe)} to build, and everyone can build it now."
+            )
+
+        await self.bus.emit(BusEvent(
+            type=BusEventType.INNOVATION_FAILED,
+            tick=world_state.tick,
+            agent_id=agent.id,
+            data={"description": action.innovation_description},
+        ))
+        # Record failed innovation as memory
+        memory_store = MemoryStore(agent.memories, agent.capabilities.memory_capacity)
+        memory_store.add(MemoryEntry(
+            tick=world_state.tick,
+            summary=f"Proposed innovation '{action.innovation_description}' but it wasn't feasible.",
+            importance=0.6,
+        ))
+        return (
+            f"You proposed an innovation, {described}, but it was judged not feasible. "
+            f"An innovation must be new, buildable from {', '.join(self.config.resource_types)}, "
+            "and worth what it costs."
+        )
 
     def _get_agents_in_comm_range(
         self,
@@ -1947,25 +2093,48 @@ What are you thinking? What do you do next?"""
                 parts.append("No markers here.")
 
         elif action.type == ActionType.COMMUNICATE:
-            parts.append(f"You sent a message.")
+            if action_feedback:
+                parts.append(action_feedback)
+            elif action.target_agent_id not in (None, -1):
+                said = f'"{(action.message or "")[:80]}"'
+                parts.append(f"You told Entity {action.target_agent_id}: {said}.")
+            else:
+                heard = [other.id for other in self._get_agents_in_comm_range(agent, world_state)]
+                said = f'"{(action.message or "")[:80]}"'
+                parts.append(f"You said: {said}. {_entities(heard)} heard you.")
 
         elif action.type == ActionType.COMPOSE:
-            targets = action.compose_targets or []
-            parts.append(f"You attempted to compose {' + '.join(targets)}.")
+            if action_feedback:
+                parts.append(action_feedback)
+            else:
+                targets = action.compose_targets or []
+                parts.append(f"You attempted to compose {' + '.join(targets)}.")
 
         elif action.type == ActionType.PROPOSE_INNOVATION:
-            desc = action.innovation_description or "unknown"
-            parts.append(f"You proposed an innovation: {desc}.")
+            if action_feedback:
+                parts.append(action_feedback)
+            else:
+                desc = action.innovation_description or "unknown"
+                parts.append(f"You proposed an innovation: {desc}.")
 
         elif action.type == ActionType.PROPOSE_RULE:
-            text = action.rule_text or "unknown"
-            parts.append(f"You proposed a rule: \"{text}\".")
+            if action_feedback:
+                parts.append(action_feedback)
+            else:
+                text = action.rule_text or "unknown"
+                parts.append(f"You proposed a rule: \"{text}\".")
 
         elif action.type == ActionType.ACCEPT_RULE:
-            parts.append(f"You accepted rule #{action.rule_id}.")
+            if action_feedback:
+                parts.append(action_feedback)
+            else:
+                parts.append(f"You accepted rule #{action.rule_id}.")
 
         elif action.type == ActionType.IGNORE_RULE:
-            parts.append(f"You ignored rule #{action.rule_id}.")
+            if action_feedback:
+                parts.append(action_feedback)
+            else:
+                parts.append(f"You ignored rule #{action.rule_id}.")
 
         elif action.type == ActionType.GIVE:
             if action_feedback:

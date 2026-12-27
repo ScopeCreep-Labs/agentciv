@@ -26,6 +26,7 @@ from src.config import SimulationConfig
 from src.types import (
     AgentState,
     DiscoveredRecipe,
+    JudgeUnavailable,
     Structure,
     StructureType,
     WorldState,
@@ -57,6 +58,9 @@ async def evaluate_innovation(
         (name, effect_description, recipe, effect_type) if approved, None if rejected.
         recipe is a list of resource types needed to build.
         effect_type maps to a base structure mechanic (shelter/storage/marker/path).
+    Raises:
+        JudgeUnavailable: when the judge's reply holds neither a verdict nor
+            a complete result, so the idea is neither approved nor rejected.
     """
     # Check that this isn't already a known structure type or recipe
     desc_lower = description.lower()
@@ -168,6 +172,8 @@ def _parse_innovation_response(
     """Parse the LLM's innovation evaluation response.
 
     Returns (name, effect, recipe, effect_type) if approved, None if rejected.
+    Raises JudgeUnavailable when the reply holds neither a verdict nor a
+    complete result.
     """
     text = response.strip()
 
@@ -210,7 +216,8 @@ def _parse_innovation_response(
         if name and effect:
             return name, effect, recipe, effect_type
 
-    return None
+    # Neither a verdict nor a complete result: the idea could not be judged
+    raise JudgeUnavailable(f"unreadable innovation evaluation: {text[:80]!r}")
 
 
 def register_innovation(
