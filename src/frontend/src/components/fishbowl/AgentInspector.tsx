@@ -6,10 +6,12 @@
  * Fetches full agent detail on selection and refreshes each tick.
  */
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useSimulation } from "../../hooks/useSimulation";
+import { useIsClipped } from "../../hooks/useIsClipped";
 import { fetchAgent, fetchAgentInteractions } from "../../api/client";
 import type { AgentDetailResponse, InteractionListResponse } from "../../types";
+import { describeAction } from "./describeAction";
 
 // ---------------------------------------------------------------------------
 // Colour helpers from design system
@@ -59,6 +61,15 @@ export default function AgentInspector() {
   const [tab, setTab] = useState<"memory" | "relationships" | "interactions">("memory");
   const [partnerFilter, setPartnerFilter] = useState<number | undefined>(undefined);
   const [loading, setLoading] = useState(false);
+
+  // The reason of the current action opens in a few lines. It is open only for
+  // the reason it was opened for, so that a new action closes it
+  const reason = detail?.current_action?.reasoning ?? "";
+  const reasonRef = useRef<HTMLParagraphElement>(null);
+  const reasonId = "agent-current-action-reason";
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  const reasonOpen = openFor !== null && openFor === reason;
+  const reasonClipped = useIsClipped(reasonRef, reason, reasonOpen);
 
   // Fetch agent detail when the agent is selected, and again whenever the
   // world on show changes: in live mode that is as events arrive, so needs,
@@ -218,17 +229,36 @@ export default function AgentInspector() {
           </Section>
         )}
 
-        {/* Current action */}
+        {/* Current action: what was done in words, then the whole reason */}
         {detail.current_action && (
           <Section title="Current Action">
-            <div className="text-xs" style={{ color: C.inkLight }}>
-              <span className="font-medium" style={{ color: C.ink }}>
-                {detail.current_action.type}
-              </span>
-              {detail.current_action.reasoning && (
-                <span className="ml-1">— {detail.current_action.reasoning}</span>
-              )}
-            </div>
+            <p className="text-xs font-medium" style={{ color: C.ink }}>
+              {describeAction(detail.current_action)}
+            </p>
+            {reason && (
+              <>
+                <p
+                  ref={reasonRef}
+                  id={reasonId}
+                  className={`mt-1 text-xs leading-relaxed whitespace-pre-line ${reasonOpen ? "" : "line-clamp-4"}`}
+                  style={{ color: C.inkLight }}
+                >
+                  {reason}
+                </p>
+                {(reasonOpen || reasonClipped) && (
+                  <button
+                    type="button"
+                    onClick={() => setOpenFor(reasonOpen ? null : reason)}
+                    aria-expanded={reasonOpen}
+                    aria-controls={reasonId}
+                    className="mt-0.5 text-[11px] font-medium underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-1"
+                    style={{ color: C.inkLight, outlineColor: C.sky }}
+                  >
+                    {reasonOpen ? "Show less" : "Read the whole reason"}
+                  </button>
+                )}
+              </>
+            )}
           </Section>
         )}
 

@@ -11,16 +11,9 @@
  * have voted: it is established once enough of all agents have accepted it.
  */
 
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fetchConfig, fetchRules } from "../../api/client";
+import { useIsClipped } from "../../hooks/useIsClipped";
 import { useSimulation } from "../../hooks/useSimulation";
 import type {
   AgentSummary,
@@ -220,20 +213,10 @@ function RuleCard({
   const tone = TONE[status.tone];
   const textId = `rule-text-${rule.rule_id}`;
 
-  // The rule is shown in three lines until opened. Whether it overflows
-  // depends on the width of the panel, so it is measured rather than guessed
-  // from the length of the text.
+  // The rule is shown in three lines until opened. Whether it overflows is
+  // measured rather than guessed from the length of the text
   const textRef = useRef<HTMLParagraphElement>(null);
-  const [isClipped, setIsClipped] = useState(false);
-  useLayoutEffect(() => {
-    const el = textRef.current;
-    if (!el || expanded) return;
-    const check = () => setIsClipped(el.scrollHeight > el.clientHeight + 1);
-    check();
-    const observer = new ResizeObserver(check);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [rule.text, expanded]);
+  const isClipped = useIsClipped(textRef, rule.text, expanded);
 
   const population = agents.length;
   const share = (n: number) => `${(100 * n) / Math.max(1, population)}%`;

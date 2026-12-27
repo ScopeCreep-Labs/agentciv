@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from src.agents.llm import ToolCall
+from src.agents.llm import ToolCall, reason_from
 from src.types import Action, ActionType, AgentState, WorldState
 
 RESOURCES = ("water", "food", "material")
@@ -450,7 +450,8 @@ def actions_from_calls(
     Goal and plan calls come first, in the order made. Then the first action
     call. A later action call is not done, and a goal or plan call that cannot
     be carried out changes nothing; each gets its sentence. The agent's reason
-    is the first words of the reply, as it is for a reply read as text.
+    is the reply's own words in whole sentences, as it is for a reply read as
+    text, or a description of the calls when the reply has none.
     """
     meta: list[Action] = []
     action: Action | None = None
@@ -476,9 +477,9 @@ def actions_from_calls(
         action, notes = _problem(notes[0]), notes[1:]
 
     actions = meta + ([action] if action is not None else [])
-    # The agent's reason is the first words of the reply, as it is for a reply
-    # read as text; a reply that only calls is its own reason
-    reason = reply.strip()[:200] or describe_calls(calls)
+    # The agent's reason is the reply's own words in whole sentences, as it is
+    # for a reply read as text; a reply that only calls is its own reason
+    reason = reason_from(reply) or describe_calls(calls)
     for each in actions:
         each.reasoning = reason
     return actions, notes

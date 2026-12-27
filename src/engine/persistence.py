@@ -118,6 +118,7 @@ class SimulationEncoder(json.JSONEncoder):
                 "rule_text": obj.rule_text,
                 "rule_id": obj.rule_id,
                 "reasoning": obj.reasoning,
+                "problem": obj.problem,
             }
 
         if isinstance(obj, Event):
@@ -312,6 +313,7 @@ def _decode_action(d: dict | None) -> Action | None:
         rule_text=d.get("rule_text"),
         rule_id=d.get("rule_id"),
         reasoning=d.get("reasoning", ""),
+        problem=d.get("problem"),
     )
 
 

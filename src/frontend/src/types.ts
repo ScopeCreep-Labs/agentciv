@@ -158,8 +158,16 @@ export interface ActionSchema {
   message: string | null;
   target_agent_id: number | null;
   goal: string | null;
+  plan_steps: string[] | null;
   structure_type: string | null;
+  marker_message: string | null;
+  compose_targets: string[] | null;
+  innovation_description: string | null;
+  rule_text: string | null;
+  rule_id: number | null;
   reasoning: string;
+  /** Why the action was not carried out, when it was not. */
+  problem: string | null;
 }
 
 // ---------------------------------------------------------------------------

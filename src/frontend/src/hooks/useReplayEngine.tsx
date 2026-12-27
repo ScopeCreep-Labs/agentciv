@@ -496,15 +496,23 @@ export function ReplayProvider({ children }: { children: ReactNode }) {
       // Build ActionSchema from raw current_action
       let actionSchema: ActionSchema | null = null;
       if (currentAction) {
+        const field = (name: string) => currentAction[name] ?? null;
         actionSchema = {
           type: (currentAction.type as string) ?? "idle",
-          direction: (currentAction.direction as [number, number]) ?? null,
-          resource_type: (currentAction.resource_type as string) ?? null,
-          message: (currentAction.message as string) ?? null,
-          target_agent_id: (currentAction.target_agent_id as number) ?? null,
-          goal: (currentAction.goal as string) ?? null,
-          structure_type: (currentAction.structure_type as string) ?? null,
+          direction: field("direction") as [number, number] | null,
+          resource_type: field("resource_type") as string | null,
+          message: field("message") as string | null,
+          target_agent_id: field("target_agent_id") as number | null,
+          goal: field("goal") as string | null,
+          plan_steps: field("plan_steps") as string[] | null,
+          structure_type: field("structure_type") as string | null,
+          marker_message: field("marker_message") as string | null,
+          compose_targets: field("compose_targets") as string[] | null,
+          innovation_description: field("innovation_description") as string | null,
+          rule_text: field("rule_text") as string | null,
+          rule_id: field("rule_id") as number | null,
           reasoning: (currentAction.reasoning as string) ?? "",
+          problem: field("problem") as string | null,
         };
       }
 

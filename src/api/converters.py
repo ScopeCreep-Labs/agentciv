@@ -191,8 +191,15 @@ def action_to_schema(action: object) -> ActionSchema:
         message=action.message,
         target_agent_id=action.target_agent_id,
         goal=action.goal,
+        plan_steps=action.plan_steps,
         structure_type=action.structure_type,
+        marker_message=action.marker_message,
+        compose_targets=action.compose_targets,
+        innovation_description=action.innovation_description,
+        rule_text=action.rule_text,
+        rule_id=action.rule_id,
         reasoning=action.reasoning,
+        problem=action.problem,
     )
 
 

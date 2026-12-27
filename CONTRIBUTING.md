@@ -58,7 +58,7 @@ agentciv/
 
 **Run your own experiments.** Run simulations with different configs, process the data with `scripts/process_data.py`, and share your findings. Every configuration produces a different civilisation.
 
-**Frontend improvements.** The fishbowl UI is React + TypeScript + Tailwind. Visualisation improvements, new inspection tools, better mobile support.
+**Frontend improvements.** The fishbowl UI is React + TypeScript + Tailwind. Visualisation improvements, new inspection tools, better mobile support. Its tests run with `npm test` in `src/frontend`; Node runs them as they are, with nothing to install.
 
 **See [FUTURE_DIRECTIONS.md](FUTURE_DIRECTIONS.md)** for a comprehensive catalogue of expansion ideas — from 3D worlds and agent reproduction to multi-civilisation first contact and mixed-model ecosystems. And those are just the ones we've thought of.
 

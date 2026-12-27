@@ -113,8 +113,12 @@ class MemoryEntrySchema(BaseModel):
 
 
 class ActionSchema(BaseModel):
-    """An action taken or being taken by an agent."""
-    model_config = ConfigDict(from_attributes=True)
+    """An action taken or being taken by an agent.
+
+    It carries every field of the engine's action, so that a client can say
+    what was done. ``problem`` says why an action was not carried out; it is
+    saved with the action, but recordings made before it was saved hold none.
+    """
 
     type: str
     direction: tuple[int, int] | None = None
@@ -122,8 +126,15 @@ class ActionSchema(BaseModel):
     message: str | None = None
     target_agent_id: int | None = None
     goal: str | None = None
+    plan_steps: list[str] | None = None
     structure_type: str | None = None
+    marker_message: str | None = None
+    compose_targets: list[str] | None = None
+    innovation_description: str | None = None
+    rule_text: str | None = None
+    rule_id: int | None = None
     reasoning: str = ""
+    problem: str | None = None
 
 
 # ---------------------------------------------------------------------------

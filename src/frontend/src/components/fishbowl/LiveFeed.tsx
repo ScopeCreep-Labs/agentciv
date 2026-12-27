@@ -360,6 +360,8 @@ export default function LiveFeed() {
             <div
               key={ev.feedId}
               className={`mb-1 rounded-lg px-2.5 py-1 text-xs leading-relaxed animate-[fadeIn_0.3s_ease] ${style.bg}`}
+              // A thought is shown in a line or two; the whole of it is at hand
+              title={typeof ev.data.response === "string" ? ev.data.response : undefined}
             >
               <div className="flex items-start gap-1.5">
                 <span className="mt-0.5 shrink-0 text-[10px]">{style.icon}</span>

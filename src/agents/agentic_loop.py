@@ -50,7 +50,7 @@ from src.engine.structures import (
     repair_structure,
     store_resource,
 )
-from src.agents.llm import LLMClient, LLMPool, is_fallback_reply
+from src.agents.llm import LLMClient, LLMPool, is_fallback_reply, reason_from
 from src.agents.tool_calls import actions_from_calls, describe_calls, tool_definitions
 from src.agents.memory import MemoryStore
 from src.agents.perception import visible_tiles, visible_resources, visible_agents
@@ -234,7 +234,7 @@ class AgenticLoop:
                 type=BusEventType.REASONING_STEP,
                 tick=tick,
                 agent_id=agent.id,
-                data={"step": step, "response": shown[:500]},
+                data={"step": step, "response": reason_from(shown)},
             ))
 
             # 2. ACT: turn the reply into actions
@@ -304,6 +304,10 @@ class AgenticLoop:
             # continue to next step to get a physical action
             if physical_action is None:
                 continue
+
+            # The action on show is the one just decided, from this moment: a
+            # composition or an invention waits on a judge that may be slow
+            agent.current_action = physical_action
 
             # Execute the physical action on the world. An action the parser
             # could not read is reported and not executed.
@@ -771,11 +775,15 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 if a.type not in (ActionType.SET_GOAL, ActionType.UPDATE_PLAN)
             ]
             if physical:
-                physical[0].reasoning = response.strip()[:200]
+                # The words before the command are the reason for all it asks for
+                reason = reason_from("\n".join(lines[:-1]))
+                physical[0].reasoning = reason
                 meta = [
                     a for a in actions
                     if a.type in (ActionType.SET_GOAL, ActionType.UPDATE_PLAN)
                 ]
+                for each in meta:
+                    each.reasoning = reason
                 return meta + physical
 
         return actions
@@ -793,6 +801,8 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         for curly, straight in (("\u201c", '"'), ("\u201d", '"'), ("\u2018", "'"), ("\u2019", "'")):
             text = text.replace(curly, straight)
         text_lower = text.lower()
+        # The reason of every action in the reply is the reply's own words
+        reason = reason_from(text)
         actions: list[Action] = []
 
         # --- set_goal ---
@@ -813,7 +823,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 actions.append(Action(
                     type=ActionType.SET_GOAL,
                     goal=goal_text,
-                    reasoning=text[:200],
+                    reasoning=reason,
                 ))
 
         # --- update_plan ---
@@ -836,14 +846,14 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 actions.append(Action(
                     type=ActionType.UPDATE_PLAN,
                     plan_steps=steps,
-                    reasoning=text[:200],
+                    reasoning=reason,
                 ))
 
         # --- done / end turn ---
         if re.search(r'(?:^|\.\s+)(?:done|end\s+turn)\s*[.!]?\s*$', text_lower, re.MULTILINE):
             actions.append(Action(
                 type=ActionType.DONE,
-                reasoning=text[:200],
+                reasoning=reason,
             ))
             return actions  # done overrides any physical action
 
@@ -859,7 +869,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 actions.append(Action(
                     type=ActionType.PROPOSE_RULE,
                     rule_text=rule_text,
-                    reasoning=text[:200],
+                    reasoning=reason,
                 ))
                 return actions
 
@@ -869,7 +879,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             actions.append(Action(
                 type=ActionType.ACCEPT_RULE,
                 rule_id=int(accept_match.group(1)),
-                reasoning=text[:200],
+                reasoning=reason,
             ))
             return actions
 
@@ -879,7 +889,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             actions.append(Action(
                 type=ActionType.IGNORE_RULE,
                 rule_id=int(ignore_match.group(1)),
-                reasoning=text[:200],
+                reasoning=reason,
             ))
             return actions
 
@@ -894,7 +904,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             actions.append(Action(
                 type=ActionType.COMPOSE,
                 compose_targets=sorted(targets),
-                reasoning=text[:200],
+                reasoning=reason,
             ))
             return actions
 
@@ -910,7 +920,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 actions.append(Action(
                     type=ActionType.PROPOSE_INNOVATION,
                     innovation_description=desc,
-                    reasoning=text[:200],
+                    reasoning=reason,
                 ))
                 return actions
 
@@ -939,7 +949,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 type=ActionType.BUILD,
                 structure_type=structure_type,
                 marker_message=marker_msg,
-                reasoning=text[:200],
+                reasoning=reason,
             ))
             return actions
 
@@ -951,7 +961,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             actions.append(Action(
                 type=ActionType.CONSUME,
                 resource_type=resource,
-                reasoning=text[:200],
+                reasoning=reason,
             ))
             return actions
 
@@ -963,7 +973,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             actions.append(Action(
                 type=ActionType.STORE,
                 resource_type=resource,
-                reasoning=text[:200],
+                reasoning=reason,
             ))
             return actions
 
@@ -971,7 +981,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         if re.search(r'\brepair\b', text_lower):
             actions.append(Action(
                 type=ActionType.REPAIR,
-                reasoning=text[:200],
+                reasoning=reason,
             ))
             return actions
 
@@ -987,7 +997,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 type=ActionType.GIVE,
                 resource_type=resource,
                 target_agent_id=target_id,
-                reasoning=text[:200],
+                reasoning=reason,
             ))
             return actions
 
@@ -995,7 +1005,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         if re.search(r'\bread_marker\b', text_lower) or re.search(r'\bread\s+marker\b', text_lower):
             actions.append(Action(
                 type=ActionType.READ_MARKER,
-                reasoning=text[:200],
+                reasoning=reason,
             ))
             return actions
 
@@ -1043,7 +1053,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 type=ActionType.COMMUNICATE,
                 message=comm_message,
                 target_agent_id=comm_target_id,
-                reasoning=text[:200],
+                reasoning=reason,
             ))
             return actions
 
@@ -1057,7 +1067,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                     'Put it in quotes: COMMUNICATE "your message" '
                     '(or COMMUNICATE "your message" to Agent N).'
                 ),
-                reasoning=text[:200],
+                reasoning=reason,
             )]
 
         # --- gather ---
@@ -1068,7 +1078,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             actions.append(Action(
                 type=ActionType.GATHER,
                 resource_type=resource,
-                reasoning=text[:200],
+                reasoning=reason,
             ))
             return actions
 
@@ -1087,7 +1097,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 actions.append(Action(
                     type=ActionType.MOVE,
                     direction=(dx, dy),
-                    reasoning=text[:200],
+                    reasoning=reason,
                 ))
                 return actions
 
@@ -1106,7 +1116,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                     actions.append(Action(
                         type=ActionType.MOVE,
                         direction=(dx, dy),
-                        reasoning=text[:200],
+                        reasoning=reason,
                     ))
                     return actions
 
@@ -1121,7 +1131,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             actions.append(Action(
                 type=ActionType.MOVE,
                 direction=direction,
-                reasoning=text[:200],
+                reasoning=reason,
             ))
             return actions
 
@@ -1129,7 +1139,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         if re.search(r'\b(?:wait|observe|stay)\b', text_lower):
             actions.append(Action(
                 type=ActionType.WAIT,
-                reasoning=text[:200],
+                reasoning=reason,
             ))
             return actions
 
@@ -1137,7 +1147,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         if not actions:
             actions.append(Action(
                 type=ActionType.WAIT,
-                reasoning=text[:200],
+                reasoning=reason,
             ))
 
         return actions

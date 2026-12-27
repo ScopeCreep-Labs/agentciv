@@ -47,8 +47,8 @@ def test_single_line_reply_and_done_are_unchanged():
     assert [a.type for a in actions] == [ActionType.DONE]
 
 
-def test_action_keeps_the_whole_reply_as_its_reasoning():
+def test_an_action_keeps_the_words_of_its_reply_as_its_reason_not_its_command():
     loop, agent, world_state = _loop_with_world()
     reply = "I am thirsty.\ngather water"
     (action,) = loop._parse_agentic_response(reply, agent, world_state)
-    assert action.reasoning == reply
+    assert (action.type, action.reasoning) == (ActionType.GATHER, "I am thirsty.")

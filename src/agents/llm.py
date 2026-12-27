@@ -21,6 +21,7 @@ import dataclasses
 import json
 import logging
 import os
+import re
 from collections.abc import Callable
 from typing import Any, Optional
 
@@ -61,6 +62,52 @@ class Decision:
     text: str
     calls: list[ToolCall]
     fallback: bool = False
+
+
+# An action's reason keeps whole sentences up to this many characters
+REASON_MAX_CHARS = 2000
+
+# The end of a sentence: a full stop, a question or an exclamation mark, any
+# closing quote, bracket or bold mark that follows it, and then a space; or
+# the end of a line
+_SENTENCE_END = re.compile(r"(?<=[.!?])((?:[\"'\u201d\u2019)\]]|\*\*)*)[ \t]+|\r?\n+")
+
+# Marks that a model or its serving template puts into a reply. They are
+# mark-up, not words. One model opens a thought element, sometimes after a
+# paragraph of its own; the tags go and what they hold stays. The MiniMax
+# models sometimes think inside the answer and close it with a mark: what
+# stands before the mark is thinking, and the answer follows it
+_THOUGHT_TAGS = re.compile(r"</?thought>", re.IGNORECASE)
+_THINKING_END = re.compile(r"</mm:think>", re.IGNORECASE)
+
+
+def reason_from(words: str) -> str:
+    """A model's words for one step, as the reason of its action.
+
+    The marks a model or its serving template puts into the reply are taken
+    out first. Whole sentences are then kept up to ``REASON_MAX_CHARS``. Words
+    left out are marked with an ellipsis after a sentence's end. Only a first
+    sentence that is by itself longer than the limit is cut inside a
+    sentence, and then at the end of a word.
+    """
+    words = words.strip()
+    marks = list(_THINKING_END.finditer(words))
+    if marks:
+        words = words[marks[-1].end() :].strip()
+    words = _THOUGHT_TAGS.sub("", words).strip()
+    if len(words) <= REASON_MAX_CHARS:
+        return words
+    end = 0
+    for mark in _SENTENCE_END.finditer(words):
+        if mark.start() > REASON_MAX_CHARS - 2:
+            break
+        # After a sentence's last mark, with the closing quotes that follow it
+        end = mark.end(1) if mark.group(1) is not None else mark.start()
+    if end == 0:
+        end = words.rfind(" ", 0, REASON_MAX_CHARS - 2)
+        if end <= 0:
+            end = REASON_MAX_CHARS - 2
+    return words[:end].rstrip() + " …"
 
 
 # Providers whose API takes tools in the OpenAI shape
