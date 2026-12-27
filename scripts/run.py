@@ -808,15 +808,15 @@ async def async_main() -> None:
 
         if args.output:
             # Gather chronicle highlights
-            milestones = []
-            highlights = []
-            for entry in chronicle.entries:
-                if entry.get("type") == "milestone":
-                    milestones.append(entry.get("data", {}).get("name", ""))
-                elif entry.get("type") == "narrative":
-                    text = entry.get("data", {}).get("text", "")
-                    if text:
-                        highlights.append(text[:200])
+            milestones = [
+                entry.get("data", {}).get("name", "")
+                for entry in chronicle.get_milestones()
+            ]
+            highlights = [
+                text[:200]
+                for entry in chronicle.get_reports(type_filter="narrative")
+                if (text := entry.get("data", {}).get("text", ""))
+            ]
 
             # Estimate token usage from LLM client
             total_tokens = getattr(llm_client, "total_tokens", 0)
