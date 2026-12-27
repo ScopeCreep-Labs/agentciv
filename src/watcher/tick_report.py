@@ -182,8 +182,10 @@ def generate_tick_report(
 
     active_rules = [r for r in world_state.collective_rules if r.established]
     all_rules = world_state.collective_rules
+    # Not "population": that name is the population summary of the report itself
+    agent_count = len(world_state.agents)
     avg_adoption = (
-        sum(r.adoption_rate for r in all_rules) / len(all_rules)
+        sum(r.adoption_rate(agent_count) for r in all_rules) / len(all_rules)
         if all_rules
         else 0.0
     )

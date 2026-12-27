@@ -11,6 +11,7 @@ Key flows documented here:
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -117,8 +118,9 @@ class CollectiveRule:
     """A rule proposed by an agent and tracked for adoption.
 
     Rules are free-text norms that agents can propose, accept, or ignore.
-    When adoption_rate crosses the establishment threshold, the rule
-    becomes part of every agent's perception context — a seed of governance.
+    A rule's adoption is the share of all agents who accepted it. When that
+    share crosses the establishment threshold, the rule becomes part of every
+    agent's perception context — a seed of governance.
     """
     rule_id: int
     text: str                  # the rule content, proposed by an agent
@@ -126,15 +128,21 @@ class CollectiveRule:
     proposed_tick: int         # when it was proposed
     accepted_by: list[int] = field(default_factory=list)    # agent_ids who accepted
     ignored_by: list[int] = field(default_factory=list)     # agent_ids who explicitly ignored
-    established: bool = False  # True once adoption_rate >= threshold
+    established: bool = False  # True once enough of all agents accepted it
 
-    @property
-    def adoption_rate(self) -> float:
-        """Fraction of agents who have seen this rule and accepted it."""
-        total_seen = len(self.accepted_by) + len(self.ignored_by)
-        if total_seen == 0:
+    def adoption_rate(self, population: int) -> float:
+        """The share of all agents who have accepted this rule.
+
+        Agents who have not voted count as not having accepted it, the same
+        as those who voted no.
+        """
+        if population <= 0:
             return 0.0
-        return len(self.accepted_by) / total_seen
+        return len(self.accepted_by) / population
+
+    def votes_needed(self, population: int, threshold: float) -> int:
+        """How many more acceptances it takes to establish this rule."""
+        return max(0, math.ceil(threshold * population - 1e-9) - len(self.accepted_by))
 
 
 @dataclass

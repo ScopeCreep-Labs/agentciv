@@ -147,7 +147,7 @@ class SimulationConfig:
 
     # -- Collective rules ------------------------------------------------------
     enable_collective_rules: bool = True
-    rule_establishment_threshold: float = 0.6       # adoption rate needed for a rule to become established
+    rule_establishment_threshold: float = 0.6       # share of all agents who must accept a rule
     # Mechanical effects: established rules reduce need depletion for all agents
     rule_need_depletion_reduction: float = 0.02     # per established rule, max reduced by max_active_rules * this
     max_active_rules: int = 5                       # cap on how many rules provide mechanical benefit

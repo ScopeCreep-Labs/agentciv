@@ -211,7 +211,9 @@ async def get_recipes():
 async def get_rules():
     """All collective rules with summary counts."""
     _require_simulation()
-    return rules_to_list_response(sim_state.world_state.collective_rules)
+    return rules_to_list_response(
+        sim_state.world_state.collective_rules, len(sim_state.world_state.agents)
+    )
 
 
 # ---------------------------------------------------------------------------

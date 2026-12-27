@@ -268,11 +268,9 @@ class RecipeListResponse(BaseModel):
 class CollectiveRuleSchema(BaseModel):
     """A collective rule proposed by an agent, with adoption tracking.
 
-    adoption_rate is computed: fraction of agents who have seen this rule
-    and accepted it.
+    adoption_rate is computed: the share of all agents who have accepted
+    this rule. Agents who have not voted count as not having accepted it.
     """
-    model_config = ConfigDict(from_attributes=True)
-
     rule_id: int
     text: str
     proposed_by: int

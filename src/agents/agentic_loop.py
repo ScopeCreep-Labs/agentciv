@@ -511,18 +511,22 @@ class AgenticLoop:
 
         # Collective rules (established norms visible to all agents)
         rules_desc: list[str] = []
+        population = len(world_state.agents)
         for rule in world_state.collective_rules:
+            # Counts rather than a percentage: 25 of 42 rounds to the same 60%
+            # that establishes a rule, while the rule is still a vote short
+            accepted = f"{len(rule.accepted_by)} of {population} entities have accepted it"
             if rule.established:
-                rules_desc.append(f"Rule #{rule.rule_id}: \"{rule.text}\" (established, {rule.adoption_rate:.0%} adoption)")
+                rules_desc.append(
+                    f"Rule #{rule.rule_id}: \"{rule.text}\" (established, {accepted})"
+                )
             else:
                 # Show unestablished rules the agent hasn't voted on yet — with incentive
-                accepted_count = len(rule.accepted_by)
-                total_agents = len(world_state.agents)
-                needed = max(0, int(total_agents * self.config.rule_establishment_threshold) - accepted_count + 1)
+                needed = rule.votes_needed(population, self.config.rule_establishment_threshold)
                 if agent.id not in rule.accepted_by and agent.id not in rule.ignored_by:
                     rules_desc.append(
                         f"Rule #{rule.rule_id}: \"{rule.text}\" "
-                        f"(proposed by Entity {rule.proposed_by}, {rule.adoption_rate:.0%} adoption, "
+                        f"(proposed by Entity {rule.proposed_by}, {accepted}, "
                         f"needs {needed} more to establish. "
                         f"BENEFIT IF ESTABLISHED: {self.config.rule_need_depletion_reduction:.0%} slower need depletion for ALL entities. "
                         f"Use ACCEPT_RULE #{rule.rule_id} to vote yes)"
@@ -530,7 +534,7 @@ class AgenticLoop:
                 elif agent.id in rule.accepted_by:
                     rules_desc.append(
                         f"Rule #{rule.rule_id}: \"{rule.text}\" "
-                        f"(you accepted this, {rule.adoption_rate:.0%} adoption, needs {needed} more)"
+                        f"(you accepted this, {accepted}, needs {needed} more)"
                     )
 
         # Discovered recipes (composition knowledge)
@@ -1693,11 +1697,14 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
 
         rule.accepted_by.append(agent.id)
 
+        # Adoption counts everyone: an agent that has not voted counts the
+        # same as one that voted no
+        population = len(world_state.agents)
         await self.bus.emit(BusEvent(
             type=BusEventType.RULE_ACCEPTED,
             tick=world_state.tick,
             agent_id=agent.id,
-            data={"rule_id": rule.rule_id, "adoption_rate": rule.adoption_rate},
+            data={"rule_id": rule.rule_id, "adoption_rate": rule.adoption_rate(population)},
         ))
         # Record acceptance as memory
         memory_store = MemoryStore(agent.memories, agent.capabilities.memory_capacity)
@@ -1707,13 +1714,15 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             importance=0.6,
         ))
 
+        accepted = len(rule.accepted_by)
         told = (
             f'You accepted rule #{rule.rule_id}: "{rule.text}". '
-            f"{len(rule.accepted_by)} of {len(world_state.agents)} entities have accepted it."
+            f"{accepted} of {population} entities have accepted it."
         )
 
-        # Check if rule just became established
-        if not rule.established and rule.adoption_rate >= self.config.rule_establishment_threshold:
+        needed = rule.votes_needed(population, self.config.rule_establishment_threshold)
+        if not rule.established and needed == 0:
+            # The rule just became established
             rule.established = True
             # Credit the proposer
             proposer = world_state.agents.get(rule.proposed_by)
@@ -1726,10 +1735,12 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 data={
                     "rule_id": rule.rule_id,
                     "text": rule.text,
-                    "adoption_rate": rule.adoption_rate,
+                    "adoption_rate": rule.adoption_rate(population),
                 },
             ))
             told += " It is now an established norm."
+        elif not rule.established:
+            told += f" {needed} more must accept it to make it an established norm."
         return told
 
     async def _execute_ignore_rule(

@@ -3,7 +3,7 @@
 These functions bridge the simulation engine's internal dataclasses
 (defined in src/types.py) to the API's Pydantic response models
 (defined in src/api/schemas.py). They handle all edge cases: None values,
-computed properties (degradation_ratio, adoption_rate), and type coercions.
+derived figures (degradation_ratio, and a rule's adoption), and type coercions.
 """
 
 from __future__ import annotations
@@ -359,10 +359,10 @@ def recipes_to_list_response(recipes: list[DiscoveredRecipe]) -> RecipeListRespo
 # Collective rules
 # ---------------------------------------------------------------------------
 
-def rule_to_schema(rule: CollectiveRule) -> CollectiveRuleSchema:
+def rule_to_schema(rule: CollectiveRule, population: int) -> CollectiveRuleSchema:
     """Convert a CollectiveRule dataclass to a CollectiveRuleSchema.
 
-    Calls the adoption_rate property to compute the derived field.
+    Adoption is the share of all agents who have accepted the rule.
     """
     return CollectiveRuleSchema(
         rule_id=rule.rule_id,
@@ -372,13 +372,15 @@ def rule_to_schema(rule: CollectiveRule) -> CollectiveRuleSchema:
         accepted_by=list(rule.accepted_by),
         ignored_by=list(rule.ignored_by),
         established=rule.established,
-        adoption_rate=rule.adoption_rate,
+        adoption_rate=rule.adoption_rate(population),
     )
 
 
-def rules_to_list_response(rules: list[CollectiveRule]) -> RuleListResponse:
+def rules_to_list_response(
+    rules: list[CollectiveRule], population: int
+) -> RuleListResponse:
     """Convert a list of CollectiveRule to a RuleListResponse."""
-    schemas = [rule_to_schema(r) for r in rules]
+    schemas = [rule_to_schema(r, population) for r in rules]
     established_count = sum(1 for r in rules if r.established)
     return RuleListResponse(
         rules=schemas,
