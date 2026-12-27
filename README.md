@@ -181,6 +181,24 @@ Edit `config.yaml` (or create your own) to reshape the world, the agents, and th
 
 See `config.yaml` for the full parameter list with comments. The default config replicates the showcase run (12 agents, 15×15 grid, Claude Sonnet).
 
+#### Mixing models in one civilisation
+
+A run can use several models or providers at once. Name each extra backend under `llm_backends` (an entry overrides only the LLM settings it lists) and say which agents it serves under `agent_backends`:
+
+```yaml
+model_provider: "local"                 # the default backend
+model_name: "story-reasoning-gemma-a"
+
+llm_backends:
+  gemma_b:
+    model_name: "story-reasoning-gemma-b"
+
+agent_backends:
+  gemma_b: "6-11"                       # agents 6-11 speak gemma_b
+```
+
+Agents that match no list, including ones that arrive later, use the default backend. Each backend keeps its own request cap (`max_concurrent_llm_calls`), so two models with four slots each run eight calls at once. Narration, milestone commentary and the judging of innovations and compositions always use the default backend, and the name `default` cannot be defined under `llm_backends`. `llm_base_url`, `llm_timeout_seconds` and `llm_extra_body` can be set per backend the same way. See `config_llama_gemma_mixed.yaml` for a complete example.
+
 ### Layer 2: Agent psychology (edit prompts)
 
 The files `src/agents/agentic_loop.py` and `src/agents/decision.py` contain the prompts that shape how agents think. Modify these to change agent personality, priorities, reasoning style, or social behaviour. This is text editing, not programming.

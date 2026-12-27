@@ -8,13 +8,19 @@ Thin async wrapper supporting:
 
 Handles rate limiting with exponential backoff (max 3 retries) and returns
 a safe fallback on failure so the simulation never crashes.
+
+A simulation can also mix backends: make_llm_client() returns an LLMPool when
+the config names further backends, and agents are routed by agent id.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import dataclasses
 import logging
 import os
+from collections.abc import Callable
 from typing import Optional
 
 from src.config import SimulationConfig
@@ -32,7 +38,8 @@ _INITIAL_BACKOFF_SECONDS = 1.0
 class LLMClient:
     """Async LLM client that abstracts away the provider."""
 
-    def __init__(self, config: SimulationConfig) -> None:
+    def __init__(self, config: SimulationConfig, name: str = "default") -> None:
+        self.name = name
         self.config = config
         self.provider = config.model_provider
         self.model = config.model_name
@@ -44,10 +51,18 @@ class LLMClient:
         # Read API key from the env var specified in config, with fallback
         self.api_key: str = os.environ.get(config.api_key_env_var, "") or ""
 
-        # For local provider, read the custom base URL
-        self.base_url: str = os.environ.get(
-            "AGENT_CIV_API_BASE", "http://localhost:11434/v1"
+        # For local provider, the custom base URL
+        self.base_url: str = (
+            config.llm_base_url
+            or os.environ.get("AGENT_CIV_API_BASE", "http://localhost:11434/v1")
         )
+
+        # This backend's cap on in-flight requests (0 = unlimited)
+        limit = config.max_concurrent_llm_calls
+        if limit < 0:
+            raise ValueError(f"max_concurrent_llm_calls must be 0 or more, got {limit}")
+        self.max_concurrent_calls = limit
+        self._slot = asyncio.Semaphore(limit) if limit > 0 else contextlib.nullcontext()
 
         # Lazily initialised provider clients
         self._openai_client: Optional[object] = None
@@ -56,6 +71,17 @@ class LLMClient:
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+
+    def for_agent(self, agent_id: int) -> LLMClient:
+        """The backend that speaks for this agent (one backend serves everyone)."""
+        return self
+
+    def describe(self) -> str:
+        return f"{self.provider}/{self.model}"
+
+    @property
+    def backends(self) -> dict[str, LLMClient]:
+        return {"default": self}
 
     async def call_llm(self, prompt: str) -> str:
         """Send a prompt to the configured LLM and return the response text.
@@ -67,22 +93,12 @@ class LLMClient:
 
         for attempt in range(_MAX_RETRIES + 1):
             try:
-                match self.provider:
-                    case "openai" | "local":
-                        return await asyncio.wait_for(
-                            self._call_openai(prompt), timeout=self.timeout_seconds,
-                        )
-                    case "anthropic":
-                        return await asyncio.wait_for(
-                            self._call_anthropic(prompt), timeout=self.timeout_seconds,
-                        )
-                    case "google":
-                        return await asyncio.wait_for(
-                            self._call_google(prompt), timeout=self.timeout_seconds,
-                        )
-                    case _:
-                        logger.error("Unknown LLM provider: %s", self.provider)
-                        return _FALLBACK_RESPONSE
+                # Waiting for this backend's request slot is not counted
+                # against the call timeout
+                async with self._slot:
+                    return await asyncio.wait_for(
+                        self._call(prompt), timeout=self.timeout_seconds,
+                    )
 
             except asyncio.TimeoutError:
                 logger.warning(
@@ -129,6 +145,23 @@ class LLMClient:
                 return _FALLBACK_RESPONSE
 
         return _FALLBACK_RESPONSE
+
+    # ------------------------------------------------------------------
+    # Provider dispatch
+    # ------------------------------------------------------------------
+
+    async def _call(self, prompt: str) -> str:
+        """One request to this backend's provider."""
+        match self.provider:
+            case "openai" | "local":
+                return await self._call_openai(prompt)
+            case "anthropic":
+                return await self._call_anthropic(prompt)
+            case "google":
+                return await self._call_google(prompt)
+            case _:
+                logger.error("Unknown LLM provider: %s", self.provider)
+                return _FALLBACK_RESPONSE
 
     # ------------------------------------------------------------------
     # Provider implementations
@@ -242,3 +275,119 @@ class LLMClient:
             pass
 
         return _FALLBACK_RESPONSE
+
+
+# ---------------------------------------------------------------------------
+# Several backends in one simulation
+# ---------------------------------------------------------------------------
+
+# Settings a named backend may override; everything else is inherited
+_BACKEND_FIELDS = (
+    "model_provider",
+    "model_name",
+    "api_key_env_var",
+    "llm_base_url",
+    "llm_max_tokens",
+    "llm_temperature",
+    "llm_timeout_seconds",
+    "llm_extra_body",
+    "max_concurrent_llm_calls",
+)
+
+
+def _backend_config(
+    config: SimulationConfig, name: str, overrides: dict,
+) -> SimulationConfig:
+    """The simulation config as the named backend sees it."""
+    if not isinstance(overrides, dict):
+        raise TypeError(f"LLM backend '{name}' must map settings to values")
+    unknown = sorted(set(overrides) - set(_BACKEND_FIELDS))
+    if unknown:
+        raise ValueError(
+            f"LLM backend '{name}' overrides settings that are not LLM options: "
+            f"{', '.join(unknown)}"
+        )
+    return dataclasses.replace(config, **overrides)
+
+
+def _agents_matching(spec: str) -> frozenset[int] | None:
+    """The agent ids an assignment names; None means every agent."""
+    text = str(spec).strip().lower()
+    if text in ("all", "*"):
+        return None
+
+    def unreadable() -> ValueError:
+        return ValueError(
+            f"cannot read agent list '{spec}' (expected ids or ranges such as '0,3,7-9', or 'all')"
+        )
+
+    ids: set[int] = set()
+    for part in text.split(","):
+        part = part.strip()
+        if not part:
+            raise unreadable()
+        bounds = [bound.strip() for bound in part.split("-")]
+        if not all(bound.isdecimal() for bound in bounds):
+            raise unreadable()
+        if len(bounds) == 1:
+            ids.add(int(part))
+        else:
+            low, high = sorted(int(bound) for bound in bounds)
+            ids.update(range(low, high + 1))
+    return frozenset(ids)
+
+
+class LLMPool:
+    """Several LLM backends in one simulation.
+
+    An agent's own decisions go to the backend it is assigned to. Anything
+    that is not an agent's decision (narration, judging innovations, ...)
+    goes to the default backend, so a pool can stand in for an LLMClient.
+    """
+
+    def __init__(
+        self,
+        config: SimulationConfig,
+        client_factory: Callable[..., LLMClient] = LLMClient,
+    ) -> None:
+        self.config = config
+        self.default = client_factory(config, name="default")
+        self.backends: dict[str, LLMClient] = {"default": self.default}
+        for name, overrides in config.llm_backends.items():
+            if name == "default":
+                raise ValueError(
+                    "llm_backends cannot define 'default': "
+                    "the top-level LLM settings are the default backend"
+                )
+            self.backends[name] = client_factory(
+                _backend_config(config, name, overrides), name=name,
+            )
+        self._routes: list[tuple[frozenset[int] | None, LLMClient]] = []
+        for name, spec in config.agent_backends.items():
+            if name not in self.backends:
+                raise ValueError(
+                    f"agent_backends names '{name}', which llm_backends does not define"
+                )
+            try:
+                ids = _agents_matching(spec)
+            except ValueError as exc:
+                raise ValueError(f"agent_backends for '{name}': {exc}") from None
+            self._routes.append((ids, self.backends[name]))
+
+    def for_agent(self, agent_id: int) -> LLMClient:
+        """The backend that speaks for this agent."""
+        for ids, client in self._routes:
+            if ids is None or agent_id in ids:
+                return client
+        return self.default
+
+    async def call_llm(self, prompt: str) -> str:
+        """Speak as the default backend."""
+        return await self.default.call_llm(prompt)
+
+
+def make_llm_client(config: SimulationConfig) -> LLMClient | LLMPool:
+    """One client for the default backend, or a pool when the config names more."""
+    if config.llm_backends or config.agent_backends:
+        return LLMPool(config)
+    return LLMClient(config)

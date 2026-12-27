@@ -48,7 +48,7 @@ from src.engine.structures import (
     repair_structure,
     store_resource,
 )
-from src.agents.llm import LLMClient
+from src.agents.llm import LLMClient, LLMPool
 from src.agents.memory import MemoryStore
 from src.agents.perception import visible_tiles, visible_resources, visible_agents
 from src.agents.specialisation import (
@@ -118,7 +118,7 @@ class AgenticLoop:
     def __init__(
         self,
         config: SimulationConfig,
-        llm_client: LLMClient,
+        llm_client: LLMClient | LLMPool,  # a pool when agents are split across backends
         event_bus: EventBus,
     ) -> None:
         self.config = config
@@ -142,12 +142,18 @@ class AgenticLoop:
         actions_taken: list[Action] = []
         tick = world_state.tick
 
+        # The backend that speaks for this agent
+        llm = self.llm_client.for_agent(agent.id)
+
         # Emit AGENTIC_TURN_START
         await self.bus.emit(BusEvent(
             type=BusEventType.AGENTIC_TURN_START,
             tick=tick,
             agent_id=agent.id,
-            data={"triggers": [e.type.value for e in triggering_events]},
+            data={
+                "triggers": [e.type.value for e in triggering_events],
+                "backend": llm.name,
+            },
         ))
 
         # Build initial context from the agent's perception
@@ -161,7 +167,7 @@ class AgenticLoop:
         for step in range(self.config.max_steps_per_agentic_turn):
             # 1. REASON: call LLM
             prompt = self._build_agentic_prompt(agent, context, step)
-            response = await self.llm_client.call_llm(prompt)
+            response = await llm.call_llm(prompt)
 
             # If the LLM is unreachable (fallback response), don't burn more steps
             if response == "I will wait and observe." and step > 0:

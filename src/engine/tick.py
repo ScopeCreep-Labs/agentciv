@@ -7,7 +7,7 @@ TickEngine advances the world one tick at a time. Each tick:
   4. Detect events per agent
   5. Queue agents with events (or due for reflection / plan steps) for agentic turns
   6. Execute deterministic behaviour for non-queued agents (plan following or survival)
-  7. Run parallel agentic turns for queued agents (async, capped concurrency)
+  7. Run parallel agentic turns for queued agents (each LLM backend caps its own requests)
   8. Apply wellbeing bonuses for interactions
   9. Regenerate resources
   10. Check for new agent arrivals
@@ -337,30 +337,28 @@ class TickEngine:
                 },
             ))
 
-        # 7. Run agentic turns in parallel (capped concurrency)
+        # 7. Run agentic turns in parallel. Every turn may start at once: each
+        #    LLM backend caps its own in-flight requests.
         if agentic_queue and self.agentic_loop is not None:
-            semaphore = asyncio.Semaphore(config.max_concurrent_llm_calls)
-
             async def _run_agent_turn(
                 agent: AgentState, events: list[Event]
             ) -> None:
-                async with semaphore:
-                    try:
-                        actions = await self.agentic_loop.run_turn(
-                            agent, events, self.world, self.state
-                        )
-                        # The agentic loop already executed all actions on the world.
-                        # Record the last action as current_action for display.
-                        if actions:
-                            agent.current_action = actions[-1]
-                    except Exception:
-                        logger.exception(
-                            "Agentic turn failed for agent %d at tick %d",
-                            agent.id, tick,
-                        )
-                        # Fall back to deterministic behaviour
-                        agent.current_action = self._deterministic_action(agent)
-                        self._process_action(agent, tick)
+                try:
+                    actions = await self.agentic_loop.run_turn(
+                        agent, events, self.world, self.state
+                    )
+                    # The agentic loop already executed all actions on the world.
+                    # Record the last action as current_action for display.
+                    if actions:
+                        agent.current_action = actions[-1]
+                except Exception:
+                    logger.exception(
+                        "Agentic turn failed for agent %d at tick %d",
+                        agent.id, tick,
+                    )
+                    # Fall back to deterministic behaviour
+                    agent.current_action = self._deterministic_action(agent)
+                    self._process_action(agent, tick)
 
             tasks = [_run_agent_turn(a, evts) for a, evts in agentic_queue]
             await asyncio.gather(*tasks)

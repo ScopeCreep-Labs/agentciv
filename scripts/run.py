@@ -35,7 +35,7 @@ from src.engine.world import World
 from src.engine.environment import generate_world
 from src.engine.tick import TickEngine
 from src.engine.persistence import load_state, save_state, save_tick_snapshot
-from src.agents.llm import LLMClient
+from src.agents.llm import LLMClient, LLMPool, make_llm_client
 from src.watcher.chronicle import Chronicle
 from src.watcher.watcher import Watcher
 from src.metrics.emergence import compute_emergence
@@ -49,6 +49,20 @@ try:
 except ImportError:
     AgenticLoop = None  # type: ignore[misc, assignment]
     _AGENTIC_LOOP_AVAILABLE = False
+
+
+def _agent_ranges(agent_ids) -> str:
+    """Compress agent ids into ranges for display, e.g. "0-5, 8"."""
+    ids = sorted(agent_ids)
+    parts: list[str] = []
+    first = 0
+    while first < len(ids):
+        last = first
+        while last + 1 < len(ids) and ids[last + 1] == ids[last] + 1:
+            last += 1
+        parts.append(str(ids[first]) if first == last else f"{ids[first]}-{ids[last]}")
+        first = last + 1
+    return ", ".join(parts) or "none"
 
 
 # ======================================================================
@@ -367,7 +381,9 @@ def make_cli_subscriber(config: SimulationConfig, world_state: WorldState):
 # Legacy decision callable (fallback when AgenticLoop not available)
 # ======================================================================
 
-def _make_legacy_decision_callable(llm_client: LLMClient, config: SimulationConfig):
+def _make_legacy_decision_callable(
+    llm_client: LLMClient | LLMPool, config: SimulationConfig,
+):
     """Create the async decision callable for the old TickEngine interface.
 
     Used as a fallback when the AgenticLoop module is not yet available.
@@ -392,7 +408,7 @@ def _make_legacy_decision_callable(llm_client: LLMClient, config: SimulationConf
             memory_summary=memory_summary,
         )
 
-        response_text = await llm_client.call_llm(prompt)
+        response_text = await llm_client.for_agent(agent.id).call_llm(prompt)
         action = parse_response(response_text)
 
         memory_store.record_event(event)
@@ -587,7 +603,16 @@ async def async_main() -> None:
         event_bus.subscribe(cli_handler)
 
     # ---- Create LLM client ----
-    llm_client = LLMClient(config)
+    llm_client = make_llm_client(config)
+
+    if len(llm_client.backends) > 1:
+        print(f"{_BOLD}LLM backends:{_RESET}")
+        for name, backend in llm_client.backends.items():
+            served = [
+                a.id for a in world_state.agents.values()
+                if llm_client.for_agent(a.id) is backend
+            ]
+            print(f"  {name:<10} {backend.describe():<44} agents {_agent_ranges(served)}")
 
     # ---- Create AgenticLoop or fall back to legacy ----
     agentic_loop = None
@@ -832,6 +857,11 @@ async def async_main() -> None:
                     "resource_distribution": config.resource_distribution,
                     "model_provider": config.model_provider,
                     "model_name": config.model_name,
+                    "llm_backends": {
+                        name: backend.describe()
+                        for name, backend in llm_client.backends.items()
+                    },
+                    "agent_backends": dict(config.agent_backends),
                     "enable_innovation": config.enable_innovation,
                     "enable_composition": config.enable_composition,
                     "enable_specialisation": config.enable_specialisation,

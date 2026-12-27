@@ -155,17 +155,30 @@ class SimulationConfig:
     # -- Simulation ----------------------------------------------------------
     ticks_per_real_minute: float = 0          # 0 = fast mode (no clock, advance ASAP)
     max_interactions_per_tick: int = 3        # cap multi-turn exchanges per agent pair
-    max_concurrent_llm_calls: int = 10        # parallelism cap for LLM calls within a tick
+    max_concurrent_llm_calls: int = 10        # request cap per LLM backend (0 = unlimited)
     max_steps_per_agentic_turn: int = 4       # ReAct loop steps per agent turn
 
     # -- LLM -----------------------------------------------------------------
     model_provider: str = "openai"            # openai | anthropic | google | local
     model_name: str = "gpt-4o-mini"
     api_key_env_var: str = "AGENT_CIV_API_KEY"
+    llm_base_url: str = ""                   # local provider only; default is AGENT_CIV_API_BASE
     llm_max_tokens: int = 300                 # max response tokens per agent call
     llm_temperature: float = 0.7
     llm_timeout_seconds: float = 30.0         # per-call timeout; raise for slow local models
     llm_extra_body: dict = field(default_factory=dict)  # extra JSON fields sent per request
+
+    # -- Multiple models ------------------------------------------------------
+    # Named alternatives to the default backend above, e.g.
+    #   llm_backends: {gemma_b: {model_name: "story-reasoning-gemma-b"}}
+    # Each entry may override any LLM field above plus max_concurrent_llm_calls;
+    # anything left out is inherited. The name "default" is reserved for the
+    # settings above.
+    llm_backends: dict = field(default_factory=dict)
+    # Which agents use which backend: backend name -> agent ids or ranges
+    # ("0-5", "0,3,7-9" or "all"). Agents that match nothing use the default
+    # backend; where ranges overlap, the backend listed first wins.
+    agent_backends: dict = field(default_factory=dict)
 
     # -- Watcher (Phase 2, included here for completeness) -------------------
     narrative_report_interval: int = 50
