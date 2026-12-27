@@ -207,7 +207,7 @@ def test_waiting_for_a_slot_is_not_part_of_the_call_timeout(monkeypatch):
     ]
 
 
-def test_a_tick_runs_every_agents_turn_and_each_backend_keeps_its_cap():
+def test_a_tick_runs_every_agents_turn_and_each_backend_keeps_its_cap(tmp_path):
     config = SimulationConfig(
         initial_agent_count=6,
         grid_width=8,
@@ -215,6 +215,9 @@ def test_a_tick_runs_every_agents_turn_and_each_backend_keeps_its_cap():
         max_concurrent_llm_calls=1,
         llm_backends={"b": {}},
         agent_backends={"b": "3-5"},
+        # The tick archives its events to disk; keep that out of the repo
+        log_path=str(tmp_path / "logs"),
+        save_path=str(tmp_path / "state"),
     )
     ends_turn = "I have seen enough for now. Done."
     pool = LLMPool(
