@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -177,6 +178,11 @@ class SimulationEncoder(json.JSONEncoder):
                 "ticks_survival_stable": obj.ticks_survival_stable,
                 "structures_built_count": obj.structures_built_count,
                 "innovations_proposed": obj.innovations_proposed,
+                "lessons_taught": obj.lessons_taught,
+                "lessons_received": obj.lessons_received,
+                "messages_heard": obj.messages_heard,
+                "actions_tried": obj.actions_tried,
+                "actions_done": obj.actions_done,
                 "rules_established_count": obj.rules_established_count,
                 "recent_actions": obj.recent_actions,
                 "maslow_level": obj.maslow_level,
@@ -361,6 +367,11 @@ def _decode_agent(d: dict) -> AgentState:
         ticks_survival_stable=d.get("ticks_survival_stable", 0),
         structures_built_count=d.get("structures_built_count", 0),
         innovations_proposed=d.get("innovations_proposed", []),
+        lessons_taught=d.get("lessons_taught", {}),
+        lessons_received=d.get("lessons_received", {}),
+        messages_heard=d.get("messages_heard", 0),
+        actions_tried=d.get("actions_tried", []),
+        actions_done=d.get("actions_done"),
         rules_established_count=d.get("rules_established_count", 0),
         recent_actions=d.get("recent_actions", []),
         maslow_level=d.get("maslow_level", 1),
@@ -409,6 +420,39 @@ def _decode_collective_rule(d: dict) -> CollectiveRule:
     )
 
 
+# A learner's memory of a lesson, as written before and after lessons were
+# counted on the teacher: "Learned taught gathering from Agent 8" and
+# "Learned gathering, movement from Agent 8"
+_LESSON = re.compile(r"^Learned (?:taught )?(.+?) from Agent (\d+)$")
+
+
+def _recover_lessons(agents: dict[int, AgentState]) -> None:
+    """Count the lessons of a teacher, and of a learner, whose counts were never kept.
+
+    Every learner remembers what it learned and from whom. A save made before
+    lessons were counted has that and nothing else, so what is read here is
+    what the learners still remember.
+    """
+    uncounted_teachers = [aid for aid, agent in agents.items() if not agent.lessons_taught]
+    uncounted_learners = [aid for aid, agent in agents.items() if not agent.lessons_received]
+    for learner in agents.values():
+        for memory in learner.memories:
+            match = _LESSON.match(memory.summary)
+            if match is None:
+                continue
+            teacher_id = int(match.group(2))
+            teacher = agents.get(teacher_id) if teacher_id in uncounted_teachers else None
+            if learner.id in uncounted_learners:
+                for activity in match.group(1).split(", "):
+                    learner.lessons_received[activity] = (
+                        learner.lessons_received.get(activity, 0) + 1
+                    )
+            if teacher is None:
+                continue
+            for activity in match.group(1).split(", "):
+                teacher.lessons_taught[activity] = teacher.lessons_taught.get(activity, 0) + 1
+
+
 def _decode_world_state(d: dict) -> WorldState:
     width = d["grid_width"]
     height = d["grid_height"]
@@ -421,6 +465,7 @@ def _decode_world_state(d: dict) -> WorldState:
     agents: dict[int, AgentState] = {
         int(aid): _decode_agent(adata) for aid, adata in d["agents"].items()
     }
+    _recover_lessons(agents)
 
     return WorldState(
         tick=d["tick"],

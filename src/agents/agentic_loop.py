@@ -55,6 +55,7 @@ from src.agents.tool_calls import actions_from_calls, describe_calls, tool_defin
 from src.agents.memory import MemoryStore
 from src.agents.perception import visible_tiles, visible_resources, visible_agents
 from src.agents.specialisation import (
+    note_action,
     record_activity,
     get_efficiency_bonus,
     describe_specialisations,
@@ -319,6 +320,8 @@ class AgenticLoop:
                     agent, physical_action, world, world_state
                 )
             actions_taken.append(physical_action)
+            if not unreadable:
+                note_action(agent, physical_action.type.value)
 
             # Track activity for specialisation and drives
             if not unreadable:
@@ -2018,6 +2021,9 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             receiver.interactions_this_tick.append(sender.id)
 
         truncated_msg = content[:300] if len(content) > 300 else content
+
+        # This message was heard: the sender's own record of having shared
+        sender.messages_heard += 1
 
         # Record memory of this communication for the sender
         sender_memory = MemoryStore(sender.memories, sender.capabilities.memory_capacity)

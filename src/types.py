@@ -466,7 +466,7 @@ class AgentState:
     known_resources: dict[tuple[int, int], str] = field(default_factory=dict)
 
     # --- Practice-based specialisation ---
-    # Tracks cumulative activity counts: {"gather": 15, "build": 8, "communicate": 22}
+    # Tracks cumulative activity counts: {"gathering": 15, "building": 8, "communication": 22}
     activity_counts: dict[str, int] = field(default_factory=dict)
     # Activities where the agent has crossed the specialisation threshold
     specialisations: list[str] = field(default_factory=list)
@@ -486,6 +486,16 @@ class AgentState:
     ticks_survival_stable: int = 0          # consecutive ticks all survival needs > 0.4
     structures_built_count: int = 0         # structures this agent has built
     innovations_proposed: list[str] = field(default_factory=list)  # innovation names proposed
+    lessons_taught: dict[str, int] = field(default_factory=dict)  # lessons given, by activity
+    messages_heard: int = 0  # messages of this agent that another agent heard, one per hearer
+    # The kinds of action the agent has attempted, whatever came of them
+    actions_tried: list[str] = field(default_factory=list)
+    # The agent's own attempts by action, counted from its beginning. None for
+    # an agent of a save made before they were counted, whose own attempts
+    # are not known
+    actions_done: dict[str, int] | None = field(default_factory=dict)
+    # Lessons this agent was given, by activity
+    lessons_received: dict[str, int] = field(default_factory=dict)
     rules_established_count: int = 0        # rules this agent proposed that became established
     recent_actions: list[str] = field(default_factory=list)  # action types from recent ticks
     maslow_level: int = 1                   # highest active Maslow level (1-8)

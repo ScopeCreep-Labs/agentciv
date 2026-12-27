@@ -71,7 +71,7 @@ from src.engine.feedback import (
     effective_regeneration_rate,
     record_gathering_pressure,
 )
-from src.agents.specialisation import record_activity, get_efficiency_bonus
+from src.agents.specialisation import note_action, record_activity, get_efficiency_bonus
 
 logger = logging.getLogger("agent_civilisation.tick")
 
@@ -970,6 +970,7 @@ class TickEngine:
         action = agent.current_action
         if action is None:
             return
+        note_action(agent, action.type.value)
 
         if action.type == ActionType.MOVE:
             self._process_move(agent, action, tick)

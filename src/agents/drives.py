@@ -18,7 +18,8 @@ Levels:
 
 from __future__ import annotations
 
-from src.types import AgentState, Capabilities
+from src.agents.specialisation import actions_practised, attempts_of
+from src.types import AgentState, Capabilities, WorldState
 from src.config import SimulationConfig
 
 
@@ -148,6 +149,20 @@ def is_agent_in_settlement(agent: AgentState, config: SimulationConfig, world_st
     return is_in_settlement(agent.position, world_state.tiles, config)
 
 
+def _above_most(
+    agent: AgentState, activity: str, count: int, world_state: WorldState | None
+) -> bool:
+    """Whether the agent's count of an activity is above more than half of the others'."""
+    if world_state is None:
+        return False
+    others = [
+        other.activity_counts.get(activity, 0)
+        for other_id, other in world_state.agents.items()
+        if other_id != agent.id
+    ]
+    return sum(1 for other_count in others if other_count < count) > len(others) / 2
+
+
 def format_inner_life(
     agent: AgentState,
     config: SimulationConfig,
@@ -251,10 +266,44 @@ def format_inner_life(
             top_activity = max(agent.activity_counts, key=agent.activity_counts.get)
             count = agent.activity_counts[top_activity]
             if count >= 10:
-                lines.append(
-                    f"You have done '{top_activity}' {count} times — you understand it better than most. "
-                    f"But you have never shared this knowledge with anyone."
-                )
+                # The count is a score of practice: the agent's own attempts
+                # and three for each lesson it was given. "Done N times" is
+                # said only from a count of its own attempts; better than most,
+                # only where its count is above more than half of the others'
+                if agent.actions_done is None:
+                    done = f"Your practice at '{top_activity}' counts {count}"
+                else:
+                    own = attempts_of(agent, top_activity)
+                    done = f"You have done '{top_activity}' {own} times"
+                    taught = agent.lessons_received.get(top_activity, 0)
+                    if taught:
+                        done += f" and been taught it {taught} time{'s' if taught != 1 else ''}"
+                if _above_most(agent, top_activity, count, world_state):
+                    done += " — you understand it better than most"
+                # What is said of sharing is what the engine knows for certain:
+                # a lesson given, a message of the agent's that someone heard,
+                # a recorded attempt to speak. Being spoken to is none of
+                # these, and a count of communication may be a master's lesson
+                # as much as the agent's own attempt, so where that is all
+                # there is, nothing is said of speaking.
+                attempted = set(agent.actions_tried) | set(agent.recent_actions)
+                speech_unknown = bool(agent.activity_counts.get("communication"))
+                if agent.lessons_taught.get(top_activity):
+                    lines.append(f"{done}, and you have taught it to others.")
+                elif agent.messages_heard:
+                    lines.append(
+                        f"{done}. You have spoken with others, "
+                        "but you have not taught this to anyone."
+                    )
+                elif "communicate" in attempted:
+                    lines.append(
+                        f"{done}. You have tried to speak with others, "
+                        "but you have not taught this to anyone."
+                    )
+                elif speech_unknown:
+                    lines.append(f"{done}, and you have not taught this to anyone.")
+                else:
+                    lines.append(f"{done}. But you have never shared this knowledge with anyone.")
 
     # --- Level 6: Creative ---
     if level >= 6:
@@ -274,18 +323,34 @@ def format_inner_life(
         # Novelty — action repetition
         if agent.recent_actions:
             unique_recent = set(agent.recent_actions[-10:])
-            all_possible = {"gather", "consume", "move", "communicate", "build",
-                           "store", "innovate", "compose", "propose_rule", "wait"}
-            never_tried = all_possible - set(agent.activity_counts.keys())
-            # Only show if they've been repetitive AND there are untried actions
-            if len(unique_recent) <= 3 and never_tried:
+            # What the agent has tried is what it has attempted, whatever came
+            # of it: an invention refused still counts.
+            tried = set(agent.actions_tried) | actions_practised(agent) | set(agent.recent_actions)
+            if agent.innovations_proposed:
+                tried.add("propose_innovation")
+            proposed_a_rule = world_state is not None and any(
+                rule.proposed_by == agent.id for rule in world_state.collective_rules
+            )
+            if proposed_a_rule:
+                tried.add("propose_rule")
+            all_possible = {"gather", "move", "communicate", "build",
+                           "store", "compose", "propose_innovation", "propose_rule"}
+            # Whether the agent ever proposed a rule is known from the world's
+            # rules, or from its record of attempts, and otherwise not at all
+            rule_attempts_known = (
+                world_state is not None and config.enable_collective_rules
+            ) or bool(agent.actions_tried)
+            if not rule_attempts_known:
+                all_possible.discard("propose_rule")
+            never_tried = all_possible - tried
+            # Only show if they've been repetitive; what they have not tried
+            # is said only where it is known, from a record of what they did
+            if len(unique_recent) <= 3:
                 recent_str = ", ".join(sorted(unique_recent))
-                untried_str = ", ".join(sorted(never_tried - {"wait", "done"}))
-                if untried_str:
-                    lines.append(
-                        f"Your recent actions have been repetitive: {recent_str}. "
-                        f"You have never tried: {untried_str}."
-                    )
+                notice = f"Your recent actions have been repetitive: {recent_str}."
+                if never_tried and (agent.actions_tried or agent.activity_counts):
+                    notice += f" You have never tried: {', '.join(sorted(never_tried))}."
+                lines.append(notice)
 
     # --- Level 7: Self-Actualisation ---
     if level >= 7:

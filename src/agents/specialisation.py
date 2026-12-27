@@ -66,6 +66,47 @@ def _get_tier(count: int, config: SimulationConfig) -> tuple[str | None, float]:
     return best_tier, best_bonus
 
 
+def actions_practised(agent: AgentState) -> set[str]:
+    """The actions an agent may have carried out, by action name.
+
+    Read from the activity counts, which are kept by activity name: the same
+    thing is "gather" as an action and "gathering" as an activity. A count
+    is raised by the agent's own attempts and by a lesson it was given, so
+    it keeps an action off a list of what was never tried, and proves no
+    more. A repair is counted as a build, so it is not read here;
+    `note_action` keeps what was attempted.
+    """
+    return {
+        action
+        for action, activity in _ACTION_TO_ACTIVITY.items()
+        if action != "repair" and agent.activity_counts.get(activity)
+    }
+
+
+def attempts_of(agent: AgentState, activity: str) -> int:
+    """The agent's own attempts at an activity, from its record of attempts."""
+    if agent.actions_done is None:
+        return 0
+    return sum(
+        agent.actions_done.get(action, 0)
+        for action, kind in _ACTION_TO_ACTIVITY.items()
+        if kind == activity
+    )
+
+
+def note_action(agent: AgentState, action_type: str) -> None:
+    """Record that the agent has attempted a kind of action, whatever came of it.
+
+    The attempt is counted on the agent unless its attempts were never
+    counted from the beginning: a count from part-way through would read as
+    all it has done.
+    """
+    if action_type not in agent.actions_tried:
+        agent.actions_tried.append(action_type)
+    if agent.actions_done is not None:
+        agent.actions_done[action_type] = agent.actions_done.get(action_type, 0) + 1
+
+
 def record_activity(agent: AgentState, action_type: str, config: SimulationConfig) -> str | None:
     """Record an activity and check for new specialisation or tier upgrade.
 
@@ -160,7 +201,8 @@ def apply_teaching(
     """When a master communicates with another agent, transfer skill XP.
 
     The learner gains +3 actions toward each of the teacher's master-tier
-    specialisations. Returns a description of what was taught, or None.
+    specialisations, and each lesson is counted on the teacher. Returns the
+    activities taught, or None when there was nothing to teach.
     """
     tiers = getattr(config, "specialisation_tiers", None)
     if not tiers or "master" not in tiers:
@@ -177,6 +219,9 @@ def apply_teaching(
             if learner_count < teacher_count:  # can only learn from someone better
                 learner.activity_counts[activity] = learner.activity_counts.get(activity, 0) + 3
                 taught.append(activity)
+                # The lesson is the teacher's and the learner's to remember
+                teacher.lessons_taught[activity] = teacher.lessons_taught.get(activity, 0) + 1
+                learner.lessons_received[activity] = learner.lessons_received.get(activity, 0) + 1
 
                 # Check if learner crossed a tier threshold
                 new_count = learner.activity_counts[activity]
@@ -190,7 +235,7 @@ def apply_teaching(
                             )
 
     if taught:
-        return f"taught {', '.join(taught)}"
+        return ", ".join(taught)
     return None
 
 
