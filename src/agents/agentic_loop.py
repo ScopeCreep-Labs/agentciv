@@ -62,6 +62,7 @@ from src.agents.specialisation import (
     describe_activity_progress,
     apply_teaching,
 )
+from src.agents.continuity import describe_goals, describe_plan, note_goal, note_plan
 from src.agents.drives import format_inner_life, tell_of_repetition, update_drive_tracking
 
 logger = logging.getLogger("agent_civilisation.agentic_loop")
@@ -264,7 +265,7 @@ class AgenticLoop:
 
             for action in parsed:
                 if action.type == ActionType.SET_GOAL:
-                    self._apply_goal(agent, action)
+                    self._apply_goal(agent, action, tick)
                     await self.bus.emit(BusEvent(
                         type=BusEventType.GOAL_SET,
                         tick=tick,
@@ -276,7 +277,7 @@ class AgenticLoop:
                     goal_ms.record_goal_change(action.goal or "", tick, is_new=True)
 
                 elif action.type == ActionType.UPDATE_PLAN:
-                    self._apply_plan(agent, action)
+                    self._apply_plan(agent, action, tick)
                     await self.bus.emit(BusEvent(
                         type=BusEventType.PLAN_UPDATED,
                         tick=tick,
@@ -630,9 +631,10 @@ class AgenticLoop:
         else:
             inventory_str = f"empty (0/{self.config.agent_carry_capacity})"
 
-        # Goals and plan
-        goals_str = "; ".join(agent.goals) if agent.goals else "none"
-        plan_str = " -> ".join(agent.plan) if agent.plan else "none"
+        # Goals and plan, each with how long it has been held
+        tick = self.world_state.tick if self.world_state is not None else None
+        goals_str = describe_goals(agent, tick)
+        plan_str = "\n".join(describe_plan(agent, tick))
 
         # Specialisations
         spec_str = describe_specialisations(agent, self.config)
@@ -2289,7 +2291,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
     # Goal and plan management
     # ------------------------------------------------------------------
 
-    def _apply_goal(self, agent: AgentState, action: Action) -> None:
+    def _apply_goal(self, agent: AgentState, action: Action, tick: int) -> None:
         """Apply a SET_GOAL action to the agent's state.
 
         Replaces an existing goal about the same topic, or appends if new.
@@ -2317,11 +2319,13 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         # Keep at most 3 active goals
         if len(agent.goals) > 3:
             agent.goals = agent.goals[-3:]
+        note_goal(agent, new_goal, tick)
 
-    def _apply_plan(self, agent: AgentState, action: Action) -> None:
+    def _apply_plan(self, agent: AgentState, action: Action, tick: int) -> None:
         """Apply an UPDATE_PLAN action to the agent's state."""
         if action.plan_steps:
             agent.plan = list(action.plan_steps)
+            note_plan(agent, tick)
 
 
 # ======================================================================

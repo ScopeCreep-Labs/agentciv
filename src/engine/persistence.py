@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from src.agents.continuity import read_goal_ticks
 from src.types import (
     Action,
     ActionType,
@@ -188,6 +189,9 @@ class SimulationEncoder(json.JSONEncoder):
                 "repetition_kinds": obj.repetition_kinds,
                 "repetition_notices": obj.repetition_notices,
                 "untried_at_notice": obj.untried_at_notice,
+                "goal_set_ticks": obj.goal_set_ticks,
+                "plan_set_tick": obj.plan_set_tick,
+                "plan_shapes": obj.plan_shapes,
                 "rules_established_count": obj.rules_established_count,
                 "recent_actions": obj.recent_actions,
                 "maslow_level": obj.maslow_level,
@@ -382,6 +386,9 @@ def _decode_agent(d: dict) -> AgentState:
         repetition_kinds=d.get("repetition_kinds", []),
         repetition_notices=d.get("repetition_notices", 0),
         untried_at_notice=d.get("untried_at_notice", []),
+        goal_set_ticks=d.get("goal_set_ticks", {}),
+        plan_set_tick=d.get("plan_set_tick"),
+        plan_shapes=d.get("plan_shapes", []),
         rules_established_count=d.get("rules_established_count", 0),
         recent_actions=d.get("recent_actions", []),
         maslow_level=d.get("maslow_level", 1),
@@ -476,6 +483,8 @@ def _decode_world_state(d: dict) -> WorldState:
         int(aid): _decode_agent(adata) for aid, adata in d["agents"].items()
     }
     _recover_lessons(agents)
+    for agent in agents.values():
+        read_goal_ticks(agent)
 
     return WorldState(
         tick=d["tick"],

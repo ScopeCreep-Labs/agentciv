@@ -508,6 +508,13 @@ class AgentState:
     repetition_kinds: list[str] = field(default_factory=list)
     repetition_notices: int = 0
     untried_at_notice: list[str] = field(default_factory=list)
+    # When each held goal was set, by its text; when the current plan was set,
+    # and the normalised shapes of the last plans set. For a save made before
+    # these were kept, a goal's tick is read from what the agent remembers,
+    # and a plan's is not known
+    goal_set_ticks: dict[str, int] = field(default_factory=dict)
+    plan_set_tick: int | None = None
+    plan_shapes: list[list[str]] = field(default_factory=list)
     rules_established_count: int = 0        # rules this agent proposed that became established
     recent_actions: list[str] = field(default_factory=list)  # action types from recent ticks
     maslow_level: int = 1                   # highest active Maslow level (1-8)
