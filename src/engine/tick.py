@@ -798,7 +798,7 @@ class TickEngine:
                 type=EventType.NEEDS_CRITICAL,
                 tick=tick,
                 agent_id=agent.id,
-                data={"need": lowest_type, "level": lowest_val},
+                data={"need_type": lowest_type, "level": round(lowest_val, 3)},
             ))
 
         return events

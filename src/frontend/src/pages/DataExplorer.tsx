@@ -132,7 +132,8 @@ function formatEventData(ev: BusEvent): string {
     case "specialisation_gained":
       return `Specialised in ${d.activity} (count: ${d.count})`;
     case "needs_critical":
-      return `${d.need} critically low: ${d.level}`;
+      // Recordings made before the engine named the need under `need_type` hold `need`
+      return `${d.need_type ?? d.need} critically low: ${d.level}`;
     case "wellbeing_changed":
       return `${Number(d.old ?? 0).toFixed(3)} → ${Number(d.new ?? d.value ?? 0).toFixed(3)}`;
     case "watcher_milestone":

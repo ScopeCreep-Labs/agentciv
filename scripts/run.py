@@ -240,7 +240,7 @@ def make_cli_subscriber(config: SimulationConfig, world_state: WorldState):
 
         elif event.type == BusEventType.NEEDS_CRITICAL:
             if log_level == "DEBUG":
-                need = event.data.get("need", "?")
+                need = event.data.get("need_type", "?")
                 level = event.data.get("level", "?")
                 print(f"    {_RED}Agent {event.agent_id}: {need} critical ({level}){_RESET}")
 
