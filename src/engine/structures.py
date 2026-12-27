@@ -452,9 +452,12 @@ def describe_structures(tile: Tile) -> list[str]:
         desc = f"{name} (health {s.health:.0%}, built by Entity {s.builder_id})"
         if s.structure_type == StructureType.MARKER and s.message:
             desc += f' — message: "{s.message}"'
-        if s.structure_type == StructureType.STORAGE and s.stored_resources:
+        if s.structure_type == StructureType.STORAGE:
+            held = sum(s.stored_resources.values())
             contents = ", ".join(f"{v:.0f} {k}" for k, v in s.stored_resources.items())
-            desc += f" — holds: {contents}"
+            desc += f" — holds {held:.0f} of {s.capacity:.0f}"
+            if contents:
+                desc += f": {contents}"
         # Show innovation mechanical effects
         if s.effect_type and s.effect_type in _EFFECT_DESCRIPTIONS:
             desc += f" — EFFECT: {_EFFECT_DESCRIPTIONS[s.effect_type]}"

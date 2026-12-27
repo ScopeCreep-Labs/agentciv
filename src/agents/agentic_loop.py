@@ -31,6 +31,7 @@ from src.types import (
     Message,
     Position,
     RelationshipRecord,
+    StructureType,
     WorldState,
     WELLBEING_MAX,
 )
@@ -283,7 +284,7 @@ class AgenticLoop:
                     agent_id=agent.id,
                     data={"resource_type": physical_action.resource_type or "unknown"},
                 ))
-            elif physical_action.type == ActionType.STORE:
+            elif physical_action.type == ActionType.STORE and not action_feedback:
                 await self.bus.emit(BusEvent(
                     type=BusEventType.RESOURCE_STORED,
                     tick=tick,
@@ -1135,7 +1136,7 @@ What are you thinking? What do you do next?"""
                 feedback = f"You tried to consume {rtype} but don't have any in your inventory. Your inventory: {inv_str}."
 
         elif action.type == ActionType.STORE:
-            self._execute_store(agent, action, world)
+            feedback = self._execute_store(agent, action, world) or ""
 
         elif action.type == ActionType.READ_MARKER:
             self._execute_read_marker(agent, action, world, world_state)
@@ -1400,17 +1401,41 @@ What are you thinking? What do you do next?"""
         agent: AgentState,
         action: Action,
         world: World,
-    ) -> None:
-        """Store a held resource into a storage structure on the current tile."""
+    ) -> str | None:
+        """Store a held resource in a storage structure on the current tile.
+
+        Returns None when the resource was stored, otherwise a sentence saying
+        why it was not.
+        """
         rtype = action.resource_type
         if rtype is None:
-            return
+            return "You tried to store something but did not say what."
 
         tile = world.get_tile(agent.position.x, agent.position.y)
         if tile is None:
-            return
+            return f"You tried to store {rtype} but there is no storage structure on this tile."
 
-        store_resource(agent, tile, rtype)
+        storages = [
+            s for s in tile.structures
+            if s.structure_type == StructureType.STORAGE and s.health > 0
+        ]
+        if not storages:
+            return f"You tried to store {rtype} but there is no storage structure on this tile."
+        if rtype not in agent.inventory:
+            inv_str = ", ".join(agent.inventory) if agent.inventory else "empty"
+            return (
+                f"You tried to store {rtype} but don't have any in your inventory. "
+                f"Your inventory: {inv_str}."
+            )
+        if store_resource(agent, tile, rtype):
+            return None
+
+        held = sum(sum(s.stored_resources.values()) for s in storages)
+        capacity = sum(s.capacity for s in storages)
+        return (
+            f"You tried to store {rtype} but the storage here is full "
+            f"({held:.0f} of {capacity:.0f}). Build another storage or keep carrying it."
+        )
 
     def _execute_read_marker(
         self,
@@ -1902,8 +1927,12 @@ What are you thinking? What do you do next?"""
                 parts.append(f"You built a {stype} at [{agent.position.x}, {agent.position.y}]. Remaining inventory: {', '.join(agent.inventory) or 'empty'}.")
 
         elif action.type == ActionType.STORE:
-            rtype = action.resource_type or "unknown"
-            parts.append(f"You stored {rtype} in a storage structure. Carrying: {', '.join(agent.inventory) or 'nothing'}.")
+            if action_feedback:
+                parts.append(action_feedback)
+            else:
+                rtype = action.resource_type or "unknown"
+                carrying = ", ".join(agent.inventory) or "nothing"
+                parts.append(f"You stored {rtype} in a storage structure. Carrying: {carrying}.")
 
         elif action.type == ActionType.READ_MARKER:
             tile = world.get_tile(agent.position.x, agent.position.y)
