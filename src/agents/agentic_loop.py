@@ -62,7 +62,7 @@ from src.agents.specialisation import (
     describe_activity_progress,
     apply_teaching,
 )
-from src.agents.drives import format_inner_life, update_drive_tracking
+from src.agents.drives import format_inner_life, tell_of_repetition, update_drive_tracking
 
 logger = logging.getLogger("agent_civilisation.agentic_loop")
 
@@ -207,6 +207,10 @@ class AgenticLoop:
         memory_store = MemoryStore(agent.memories, agent.capabilities.memory_capacity)
         for ev in triggering_events:
             memory_store.record_event(ev)
+
+        # What the agent is told of its repetitive actions is decided once a
+        # turn, and every step of the turn shows the same words
+        context["told"] = tell_of_repetition(agent, self.config, world_state)
 
         for step in range(self.config.max_steps_per_agentic_turn):
             # 1. REASON: call LLM
@@ -661,7 +665,9 @@ class AgenticLoop:
             prev_observations = f"\nPrevious observations this turn:\n" + "\n".join(obs_lines)
 
         # Inner life — Maslow drives as felt states
-        inner_life_str = format_inner_life(agent, self.config, self.world_state)
+        inner_life_str = format_inner_life(
+            agent, self.config, self.world_state, told=context.get("told")
+        )
 
         # Build dynamic innovation recipe lines for the BUILD section
         innovation_build_lines = ""

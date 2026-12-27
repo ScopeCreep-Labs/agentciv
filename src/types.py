@@ -496,6 +496,18 @@ class AgentState:
     actions_done: dict[str, int] | None = field(default_factory=dict)
     # Lessons this agent was given, by activity
     lessons_received: dict[str, int] = field(default_factory=dict)
+    # A stretch of repetitive actions as the engine has seen it, and what it
+    # has told the agent of it. None and empty when none is being seen:
+    #   repetition_first_tick: the tick the stretch was first seen at
+    #   repetition_first_kinds: the kinds first seen in it
+    #   repetition_kinds: the kinds of action in it, sorted
+    #   repetition_notices: times told during it
+    #   untried_at_notice: named as never tried in the stretch, and untried still
+    repetition_first_tick: int | None = None
+    repetition_first_kinds: list[str] = field(default_factory=list)
+    repetition_kinds: list[str] = field(default_factory=list)
+    repetition_notices: int = 0
+    untried_at_notice: list[str] = field(default_factory=list)
     rules_established_count: int = 0        # rules this agent proposed that became established
     recent_actions: list[str] = field(default_factory=list)  # action types from recent ticks
     maslow_level: int = 1                   # highest active Maslow level (1-8)

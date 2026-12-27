@@ -18,6 +18,8 @@ Levels:
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 from src.agents.specialisation import actions_practised, attempts_of
 from src.types import AgentState, Capabilities, WorldState
 from src.config import SimulationConfig
@@ -163,10 +165,203 @@ def _above_most(
     return sum(1 for other_count in others if other_count < count) > len(others) / 2
 
 
+# The inner life speaks of repetition from this Maslow level (the block below)
+REPETITION_TOLD_AT_LEVEL = 6
+
+
+def _attempted(agent: AgentState, world_state: WorldState | None) -> set[str]:
+    """What the agent has certainly attempted, whatever came of it.
+
+    Only a record can say it: the kinds of action attempted, the last twenty
+    actions, an accepted innovation, a rule proposed. A count of activity
+    cannot, being raised by a lesson as well as by an attempt.
+    """
+    attempted = set(agent.actions_tried) | set(agent.recent_actions)
+    if agent.innovations_proposed:
+        attempted.add("propose_innovation")
+    if world_state is not None and any(
+        rule.proposed_by == agent.id for rule in world_state.collective_rules
+    ):
+        attempted.add("propose_rule")
+    return attempted
+
+
+def _tried(agent: AgentState, world_state: WorldState | None) -> set[str]:
+    """What the agent may have tried, whatever came of it.
+
+    An attempt for certain, and anything counted: a count keeps an action
+    off a list of what was never tried, and proves no more than that.
+    """
+    return _attempted(agent, world_state) | actions_practised(agent)
+
+
+def _never_tried(
+    agent: AgentState, config: SimulationConfig, world_state: WorldState | None
+) -> list[str]:
+    """The actions the agent has never attempted, as far as the engine can tell.
+
+    Nothing where it cannot tell: an action whose attempts are not recorded
+    on their own is left out rather than named as untried.
+    """
+    all_possible = {
+        "gather",
+        "move",
+        "communicate",
+        "build",
+        "store",
+        "compose",
+        "propose_innovation",
+        "propose_rule",
+    }
+    # Whether the agent ever proposed a rule is known from the world's
+    # rules, or from its record of attempts, and otherwise not at all
+    rule_attempts_known = (
+        world_state is not None and config.enable_collective_rules
+    ) or bool(agent.actions_tried)
+    if not rule_attempts_known:
+        all_possible.discard("propose_rule")
+    never_tried = all_possible - _tried(agent, world_state)
+    if never_tried and (agent.actions_tried or agent.activity_counts):
+        return sorted(never_tried)
+    return []
+
+
+def repetition_seen(agent: AgentState) -> list[str] | None:
+    """The kinds of action among the agent's last ten, when they are repetitive.
+
+    Repetitive as it always was: at least one action, and at most three kinds.
+    """
+    if not agent.recent_actions:
+        return None
+    kinds = sorted(set(agent.recent_actions[-10:]))
+    return kinds if len(kinds) <= 3 else None
+
+
+def _times(n: int) -> str:
+    return "once" if n == 1 else f"{n} times"
+
+
+@dataclass
+class Telling:
+    """What one turn has told the agent of its repetitive actions."""
+
+    notice: str | None = None  # the notice of repetition, if one was given
+    other: list[str] = field(default_factory=list)  # an acknowledgement, or an ending
+    kinds: list[str] = field(default_factory=list)  # the kinds the notice named
+    ended: bool = False  # whether the other line says a stretch has ended
+
+    @property
+    def lines(self) -> list[str]:
+        return ([self.notice] if self.notice is not None else []) + list(self.other)
+
+    def as_shown_at(self, agent: AgentState) -> list[str]:
+        """The lines as they stand at a step of the turn.
+
+        The notice is withheld at a step at which the agent's own action
+        earlier in the turn has made it false: once its last ten actions no
+        longer hold the kinds the notice named. That covers a list of actions
+        never tried too, since an action so named was in none of the last ten,
+        and taking it changes the kinds. An ending is withheld in the same
+        case, since the actions are repetitive again; an acknowledgement is
+        history and stays. What is withheld is said again at the next turn.
+        """
+        if self.kinds and repetition_seen(agent) != self.kinds:
+            return [line for line in self.lines if line != self.notice]
+        if self.ended and repetition_seen(agent) is not None:
+            return []
+        return self.lines
+
+
+def tell_of_repetition(
+    agent: AgentState,
+    config: SimulationConfig,
+    world_state: WorldState | None,
+    remember: bool = True,
+) -> Telling:
+    """What the engine tells the agent of its repetitive actions, once a turn.
+
+    This is the one place the inner life writes to the agent: what it has
+    been told, so that nothing is said as new that it has heard before. After
+    the call the agent holds the stretch as seen at this turn. With
+    ``remember`` false nothing is written, and the lines are those it would
+    be told now. Below the level at which the inner life speaks of repetition
+    nothing is told and nothing remembered, since the agent would not see it.
+    Nothing here calls repetition good or bad.
+    """
+    if agent.maslow_level < REPETITION_TOLD_AT_LEVEL:
+        return Telling()
+    tick = world_state.tick if world_state is not None else None
+    if world_state is None:
+        remember = False
+    first = agent.repetition_first_tick
+    first_kinds = agent.repetition_first_kinds
+    told = agent.repetition_notices
+    kinds_seen = agent.repetition_kinds
+    untried_at_notice = agent.untried_at_notice
+    notice: str | None = None
+    other: list[str] = []
+    ended = False
+
+    def forget() -> None:
+        nonlocal first, first_kinds, told, kinds_seen, untried_at_notice
+        first, first_kinds, told, kinds_seen, untried_at_notice = None, [], 0, [], []
+
+    # Something named as never tried has been tried since: said once, and it
+    # ends the stretch, with no notice on the turn of the change
+    newly = [action for action in untried_at_notice if action in _attempted(agent, world_state)]
+    if newly:
+        other.append(f"Since you were told, you have tried: {', '.join(newly)}.")
+        forget()
+    else:
+        kinds = repetition_seen(agent)
+        if kinds is not None:
+            untried = _never_tried(agent, config, world_state)
+            if first is None:
+                notice = f"Your recent actions have been repetitive: {', '.join(kinds)}."
+            else:
+                notice = (
+                    f"Your recent actions have been repetitive: {', '.join(kinds)}, "
+                    f"since tick {first}. You have been told this {_times(told)} before."
+                )
+            if untried:
+                notice += f" You have never tried: {', '.join(untried)}."
+            if first is None:
+                first, first_kinds = tick, kinds
+            told += 1
+            kinds_seen = kinds
+            # What any notice of the stretch named stays named until it is
+            # tried: a count may take it off a later list, and it is still
+            # owed its acknowledgement
+            untried_at_notice = sorted(set(untried_at_notice) | set(untried))
+        elif first is not None:
+            # The stretch has ended, and the agent had been told of it
+            ended = True
+            if kinds_seen == first_kinds:
+                other.append(
+                    "Your recent actions are no longer repetitive: "
+                    f"{', '.join(kinds_seen)} had repeated since tick {first}."
+                )
+            else:
+                other.append(
+                    "Your recent actions are no longer repetitive: they had repeated "
+                    f"since tick {first}, of late in {', '.join(kinds_seen)}."
+                )
+            forget()
+
+    if remember:
+        agent.repetition_first_tick = first
+        agent.repetition_first_kinds = first_kinds
+        agent.repetition_notices = told
+        agent.repetition_kinds = kinds_seen
+        agent.untried_at_notice = untried_at_notice
+    return Telling(notice=notice, other=other, kinds=kinds_seen, ended=ended)
+
+
 def format_inner_life(
     agent: AgentState,
     config: SimulationConfig,
-    world_state: "WorldState | None" = None,
+    world_state: WorldState | None = None,
+    told: Telling | None = None,
 ) -> str:
     """Format the 'Inner Life' section of the agent prompt.
 
@@ -320,37 +515,13 @@ def format_inner_life(
                 f"The act of creation felt meaningful. There is more you could make."
             )
 
-        # Novelty — action repetition
-        if agent.recent_actions:
-            unique_recent = set(agent.recent_actions[-10:])
-            # What the agent has tried is what it has attempted, whatever came
-            # of it: an invention refused still counts.
-            tried = set(agent.actions_tried) | actions_practised(agent) | set(agent.recent_actions)
-            if agent.innovations_proposed:
-                tried.add("propose_innovation")
-            proposed_a_rule = world_state is not None and any(
-                rule.proposed_by == agent.id for rule in world_state.collective_rules
-            )
-            if proposed_a_rule:
-                tried.add("propose_rule")
-            all_possible = {"gather", "move", "communicate", "build",
-                           "store", "compose", "propose_innovation", "propose_rule"}
-            # Whether the agent ever proposed a rule is known from the world's
-            # rules, or from its record of attempts, and otherwise not at all
-            rule_attempts_known = (
-                world_state is not None and config.enable_collective_rules
-            ) or bool(agent.actions_tried)
-            if not rule_attempts_known:
-                all_possible.discard("propose_rule")
-            never_tried = all_possible - tried
-            # Only show if they've been repetitive; what they have not tried
-            # is said only where it is known, from a record of what they did
-            if len(unique_recent) <= 3:
-                recent_str = ", ".join(sorted(unique_recent))
-                notice = f"Your recent actions have been repetitive: {recent_str}."
-                if never_tried and (agent.actions_tried or agent.activity_counts):
-                    notice += f" You have never tried: {', '.join(sorted(never_tried))}."
-                lines.append(notice)
+        # Novelty — action repetition: what this turn has told the agent, as
+        # it stands at this step
+        lines.extend(
+            told.as_shown_at(agent)
+            if told is not None
+            else tell_of_repetition(agent, config, world_state, remember=False).lines
+        )
 
     # --- Level 7: Self-Actualisation ---
     if level >= 7:
