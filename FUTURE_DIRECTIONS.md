@@ -318,7 +318,7 @@ Inference costs have fallen by roughly an order of magnitude per year since 2023
 
 AgentCiv is the foundation for a genre of game that doesn't exist yet. No game has ever had genuinely reasoning AI agents that form their own civilisations, invent their own technologies, develop their own governance, and build their own cultures — all without scripts, behaviour trees, or pre-programmed social dynamics.
 
-Dwarf Fortress, RimWorld, The Sims, Civilization — all use scripted AI. Their agents follow behaviour trees and state machines. The emergent stories come from complex *rules* interacting, not from entities that actually think. AgentCiv agents genuinely decide to help a struggling neighbour, invent a marketplace because they experienced scarcity, or question their own existence unprompted. That has never existed in a game before.
+Dwarf Fortress, RimWorld, The Sims, Civilization — all use scripted AI. Their agents follow behaviour trees and state machines. The emergent stories come from complex *rules* interacting, not from agents that actually think. AgentCiv agents genuinely decide to help a struggling neighbour, invent a marketplace because they experienced scarcity, or question their own existence unprompted. That has never existed in a game before.
 
 ### 16.2 Infinite Customisability
 

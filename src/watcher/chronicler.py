@@ -532,7 +532,7 @@ Respond conversationally, as the agent. 2-3 sentences per answer. Be specific ab
 
         The user can ask things like:
         - "Why did they form that alliance?"
-        - "What's different about Entity 9?"
+        - "What's different about Agent 9?"
         - "What would happen if I changed the structure?"
         """
         milestones = chronicle.get_milestones()

@@ -90,13 +90,13 @@ async def evaluate_innovation(
         existing_recipes_desc = f"\n\nPreviously discovered structures:\n{chr(10).join(recipe_lines)}"
 
     # Agent's context
-    agent_context = f"The proposing entity has {len(agent.inventory)} resources in inventory."
+    agent_context = f"The proposing agent has {len(agent.inventory)} resources in inventory."
     if agent.specialisations:
         agent_context += f" They specialise in: {', '.join(agent.specialisations)}."
 
-    prompt = f"""You are evaluating a proposed INNOVATION in a world simulation where entities gather resources, build structures, and form settlements.
+    prompt = f"""You are evaluating a proposed INNOVATION in a world simulation where agents gather resources, build structures, and form settlements.
 
-An entity proposes to create: "{description}"
+An agent proposes to create: "{description}"
 
 Existing structure types:
 {chr(10).join(f'- {t}' for t in existing_types)}{existing_recipes_desc}

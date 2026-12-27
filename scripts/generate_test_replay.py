@@ -192,7 +192,7 @@ def make_events(tick: int) -> list[dict]:
                 "data": {
                     "response": random.choice([
                         "I should look for food nearby. My hunger is getting low.",
-                        "There are other entities to the east. Should I approach?",
+                        "There are other agents to the east. Should I approach?",
                         "I notice resources are depleting here. Time to move.",
                         "I want to build something. I have enough materials.",
                         "The world is vast. I wonder what lies beyond my perception.",

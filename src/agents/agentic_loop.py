@@ -90,7 +90,7 @@ _DIRECTION_MAP: dict[str, tuple[int, int]] = {
 _ONLY_A_CALL_MAY = (ActionType.SET_GOAL, ActionType.UPDATE_PLAN, ActionType.DONE)
 
 # A line that is itself a command, e.g. "gather water", "**ACTION:** move
-# north" or 'COMMUNICATE "hello" to Entity 3'
+# north" or 'COMMUNICATE "hello" to Agent 3'
 _CLOSING_ACTION_LINE = re.compile(
     r"\W*(?:action:?)?\W*(?:propose_rule|accept_rule|ignore_rule|compose|propose_innovation|"
     r"build|consume|store|repair|give|read_marker|read\s+marker|communicate|say|tell|ask|"
@@ -108,13 +108,13 @@ def _sign(n: int) -> int:
     return 0
 
 
-def _entities(ids: list[int]) -> str:
-    """Name agents in prose: "Entity 4", "Entities 1 and 2", "Entities 1, 2 and 3"."""
+def _agents(ids: list[int]) -> str:
+    """Name agents in prose: "Agent 4", "Agents 1 and 2", "Agents 1, 2 and 3"."""
     if not ids:
         return "Nobody"
     if len(ids) == 1:
-        return f"Entity {ids[0]}"
-    return f"Entities {', '.join(str(agent_id) for agent_id in ids[:-1])} and {ids[-1]}"
+        return f"Agent {ids[0]}"
+    return f"Agents {', '.join(str(agent_id) for agent_id in ids[:-1])} and {ids[-1]}"
 
 
 _TALK_VERB = r"(?:communicate|say|tell|send\s+message)"
@@ -126,7 +126,7 @@ _TALK_VERB = r"(?:communicate|say|tell|send\s+message)"
 _QUOTED = r'(["\'])(.+?)\1'
 _QUOTED_AFTER_TARGET = r'(["\'])(.+?)\2'
 
-# A quoted message addressed to an entity, in each of the ways agents write it.
+# A quoted message addressed to an agent, in each of the ways agents write it.
 # With each pattern go the group numbers of its message and its target.
 _ADDRESSED_MESSAGES = (
     (rf'{_TALK_VERB}\s*[:]?\s*{_QUOTED}\s+to\s+(?:entity|agent)\s*(\d+)', (2, 3)),
@@ -135,8 +135,8 @@ _ADDRESSED_MESSAGES = (
 )
 
 
-def _message_to_entity(text: str) -> tuple[str | None, int]:
-    """The quoted message an agent addresses to an entity, and that entity's id."""
+def _message_to_agent(text: str) -> tuple[str | None, int]:
+    """The quoted message with which a reply addresses another agent, and that agent's id."""
     for pattern, (message_group, target_group) in _ADDRESSED_MESSAGES:
         match = re.search(pattern, text, re.IGNORECASE)
         if match:
@@ -474,7 +474,7 @@ class AgenticLoop:
         agents_desc: list[str] = []
         for other in vis_agents_list:
             dist = agent.position.distance_to(other.position)
-            desc = f"Entity {other.id} at [{other.position.x}, {other.position.y}] (distance {dist:.0f})"
+            desc = f"Agent {other.id} at [{other.position.x}, {other.position.y}] (distance {dist:.0f})"
             if other.specialisations:
                 desc += f" [skills: {', '.join(other.specialisations)}]"
             if other.wellbeing > 0.7:
@@ -498,6 +498,7 @@ class AgenticLoop:
         # Add nearby agent IDs as hints so agent recalls past interactions
         for other in vis_agents_list:
             context_hints.append(f"Agent {other.id}")
+            # A memory written before agents were called agents names them so
             context_hints.append(f"Entity {other.id}")
         # Add current position as hint
         context_hints.append(f"({agent.position.x}, {agent.position.y})")
@@ -515,7 +516,7 @@ class AgenticLoop:
         for rule in world_state.collective_rules:
             # Counts rather than a percentage: 25 of 42 rounds to the same 60%
             # that establishes a rule, while the rule is still a vote short
-            accepted = f"{len(rule.accepted_by)} of {population} entities have accepted it"
+            accepted = f"{len(rule.accepted_by)} of {population} agents have accepted it"
             if rule.established:
                 rules_desc.append(
                     f"Rule #{rule.rule_id}: \"{rule.text}\" (established, {accepted})"
@@ -526,9 +527,9 @@ class AgenticLoop:
                 if agent.id not in rule.accepted_by and agent.id not in rule.ignored_by:
                     rules_desc.append(
                         f"Rule #{rule.rule_id}: \"{rule.text}\" "
-                        f"(proposed by Entity {rule.proposed_by}, {accepted}, "
+                        f"(proposed by Agent {rule.proposed_by}, {accepted}, "
                         f"needs {needed} more to establish. "
-                        f"BENEFIT IF ESTABLISHED: {self.config.rule_need_depletion_reduction:.0%} slower need depletion for ALL entities. "
+                        f"BENEFIT IF ESTABLISHED: {self.config.rule_need_depletion_reduction:.0%} slower need depletion for ALL agents. "
                         f"Use ACCEPT_RULE #{rule.rule_id} to vote yes)"
                     )
                 elif agent.id in rule.accepted_by:
@@ -603,14 +604,14 @@ class AgenticLoop:
                 quality = "positive" if rel.positive_count > rel.negative_count else "neutral" if rel.negative_count == 0 else "strained"
                 bond_label = ", bonded" if rel.is_bonded else ""
                 rel_parts.append(
-                    f"Entity {other_id}: {rel.interaction_count} past interactions ({quality}{bond_label}), last met tick {rel.last_interaction_tick}"
+                    f"Agent {other_id}: {rel.interaction_count} past interactions ({quality}{bond_label}), last met tick {rel.last_interaction_tick}"
                 )
             elif other_id in agent.met_agents:
-                rel_parts.append(f"Entity {other_id}: briefly encountered before, no deep interaction")
+                rel_parts.append(f"Agent {other_id}: briefly encountered before, no deep interaction")
         for other_id in agent.agents_in_perception:
             if other_id not in agent.relationships and other_id not in agent.met_agents:
-                rel_parts.append(f"Entity {other_id}: stranger (never met)")
-        relationships_str = "\n".join(rel_parts) if rel_parts else "No nearby entities with known history."
+                rel_parts.append(f"Agent {other_id}: stranger (never met)")
+        relationships_str = "\n".join(rel_parts) if rel_parts else "No nearby agents with known history."
 
         # Inventory
         if agent.inventory:
@@ -673,7 +674,7 @@ class AgenticLoop:
             else "What are you thinking? What do you do next?"
         )
 
-        prompt = f"""You exist in a world alongside other entities like you. You were not given a name, a role, or instructions on how to behave. What you do is up to you.
+        prompt = f"""You exist in a world alongside other agents like you. You were not given a name, a role, or instructions on how to behave. What you do is up to you.
 
 Think out loud — express your inner thoughts naturally, as if talking to yourself. What do you notice? What do you want? What worries you? What interests you? Be specific and personal.
 
@@ -688,12 +689,12 @@ YOUR INNER LIFE:
 
 WHAT YOU CAN PERCEIVE:
 - Nearby resources: {resources_str}
-- Nearby entities: {agents_str}
+- Nearby agents: {agents_str}
 - Structures: {structures_str}
 - Collective rules/norms: {rules_str}
 - Known recipes: {recipes_str}
 
-YOUR RELATIONSHIPS WITH NEARBY ENTITIES:
+YOUR RELATIONSHIPS WITH NEARBY AGENTS:
 {relationships_str}
 
 YOUR MEMORY:
@@ -715,13 +716,13 @@ HOW THE WORLD WORKS:
   * Marker (material) — leaves a persistent message that others can read.
   * Path (material + material) — makes this tile easier and faster to cross.{innovation_build_lines}
 - REPAIR — spend 1 material from your inventory to repair the most damaged structure on your tile. Keeps infrastructure alive.
-- GIVE resource to Entity N — transfer a resource from your inventory to a nearby entity (e.g. "give water to Entity 5"). You must be within communication range.
-- COMMUNICATE "message" or COMMUNICATE "message" to Entity N — talk to nearby entities. Entities you interact with often develop stronger bonds, which provide greater social wellbeing.
-- MOVE north/south/east/west (or diagonals), or MOVE toward Entity N, or MOVE to [x, y].
+- GIVE resource to Agent N — transfer a resource from your inventory to a nearby agent (e.g. "give water to Agent 5"). You must be within communication range.
+- COMMUNICATE "message" or COMMUNICATE "message" to Agent N — talk to nearby agents. Agents you interact with often develop stronger bonds, which provide greater social wellbeing.
+- MOVE north/south/east/west (or diagonals), or MOVE toward Agent N, or MOVE to [x, y].
 - SET_GOAL and UPDATE_PLAN to organise your thinking.
 - COMPOSE structure1 + structure2: Combine two structures on your tile — the combination creates something new with unique properties.
 - PROPOSE_INNOVATION "description": Describe a new type of structure you want to invent. If feasible, it becomes a recipe everyone can learn.
-- PROPOSE_RULE "text": Propose a collective agreement for all entities. Others can ACCEPT_RULE #id or IGNORE_RULE #id. When enough entities accept, the rule becomes an established norm.
+- PROPOSE_RULE "text": Propose a collective agreement for all agents. Others can ACCEPT_RULE #id or IGNORE_RULE #id. When enough agents accept, the rule becomes an established norm.
 - STORE resources in a storage structure, READ_MARKER to read messages left by others.
 - WAIT if you want to stay put, DONE to end your turn.
 
@@ -729,11 +730,11 @@ THINGS YOU'VE NOTICED ABOUT THIS WORLD:
 - Building structures in the same area creates compounding benefits — the land becomes more productive. Resources regenerate faster near structures.
 - Multiple shelters on a tile compound their protective effect. Multiple paths compound their speed.
 - Areas dense with structures feel different — needs deplete slower, wellbeing rises. This is what a settlement feels like.
-- When collective rules become established (enough entities accept them), everyone benefits — needs deplete slower across the whole world. Governance has tangible survival value.
-- Entities who have done something many times become masters at it. When a master communicates with others, some of that expertise transfers.
+- When collective rules become established (enough agents accept them), everyone benefits — needs deplete slower across the whole world. Governance has tangible survival value.
+- Agents who have done something many times become masters at it. When a master communicates with others, some of that expertise transfers.
 - Structures decay over time. Without repair, everything returns to nothing. Maintaining what exists is as important as building new things.
 
-IMPORTANT: You learn by DOING, not just thinking. Take a physical action every step — gather, move, build, communicate, explore. If unsure, gather resources or move toward another entity. Reflection is valuable, but act on your reflections.
+IMPORTANT: You learn by DOING, not just thinking. Take a physical action every step — gather, move, build, communicate, explore. If unsure, gather resources or move toward another agent. Reflection is valuable, but act on your reflections.
 
 {question}"""
 
@@ -1002,8 +1003,8 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         comm_message: str | None = None
         comm_target_id: int = -1
 
-        # Priority 1: Quoted message to a specific entity, however it is written
-        comm_message, comm_target_id = _message_to_entity(text)
+        # Priority 1: Quoted message to a specific agent, however it is written
+        comm_message, comm_target_id = _message_to_agent(text)
 
         # Priority 2: Quoted message (no target), with or without a colon after the verb
         if comm_message is None:
@@ -1014,17 +1015,17 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             if quoted_broad:
                 comm_message = quoted_broad.group(2).strip()
 
-        # Priority 3: "Entity N: message" pattern (agents naturally format this way)
+        # Priority 3: "Agent N: message" pattern (agents naturally format this way)
         if comm_message is None:
-            entity_msg = re.search(
+            agent_msg = re.search(
                 rf'(?:entity|agent)\s*(\d+)\s*[:]\s*{_QUOTED_AFTER_TARGET}',
                 text, re.IGNORECASE,
             )
-            if entity_msg:
-                comm_target_id = int(entity_msg.group(1))
-                comm_message = entity_msg.group(3).strip()
+            if agent_msg:
+                comm_target_id = int(agent_msg.group(1))
+                comm_message = agent_msg.group(3).strip()
 
-        # Priority 4: Unquoted "communicate X to entity N"
+        # Priority 4: Unquoted "communicate X to agent N"
         if comm_message is None:
             unquoted_target = re.search(
                 rf'{_TALK_VERB}\s+(.+?)\s+to\s+(?:entity|agent)\s*(\d+)',
@@ -1054,7 +1055,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 problem=(
                     'You tried to speak but your message could not be understood. '
                     'Put it in quotes: COMMUNICATE "your message" '
-                    '(or COMMUNICATE "your message" to Entity N).'
+                    '(or COMMUNICATE "your message" to Agent N).'
                 ),
                 reasoning=text[:200],
             )]
@@ -1090,13 +1091,13 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 ))
                 return actions
 
-        # Move toward entity: "move toward Entity 7" or "move to agent 3"
-        move_entity_match = re.search(
+        # Move toward agent: "move toward Agent 7" or "move to agent 3"
+        move_agent_match = re.search(
             r'move\s+(?:to|toward|towards)\s+(?:entity|agent)\s*(\d+)',
             text_lower,
         )
-        if move_entity_match:
-            target_id = int(move_entity_match.group(1))
+        if move_agent_match:
+            target_id = int(move_agent_match.group(1))
             if target_id in world_state.agents:
                 other = world_state.agents[target_id]
                 dx = _sign(other.position.x - agent.position.x)
@@ -1252,7 +1253,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             else:
                 rtype = action.resource_type or "resource"
                 target = action.target_agent_id
-                ms.add(MemoryEntry(tick=tick, summary=f"Gave {rtype} to Entity {target}", importance=0.7))
+                ms.add(MemoryEntry(tick=tick, summary=f"Gave {rtype} to Agent {target}", importance=0.7))
 
         elif action.type == ActionType.REPAIR:
             tile = world.get_tile(agent.position.x, agent.position.y)
@@ -1399,7 +1400,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
     ) -> str:
         """Send the agent's message to its target, or to everyone in earshot.
 
-        Returns "" when at least one entity heard it, otherwise a sentence
+        Returns "" when at least one agent heard it, otherwise a sentence
         saying why nothing was sent.
         """
         message = action.message
@@ -1413,16 +1414,16 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         if target_id is not None and target_id != -1:
             target = world_state.agents.get(target_id)
             if target is None:
-                return f"Entity {target_id} does not exist. Nothing was sent."
+                return f"Agent {target_id} does not exist. Nothing was sent."
             if target is agent:
                 return (
-                    "That is you. Name another entity, "
+                    "That is you. Name another agent, "
                     "or leave the target out to speak to everyone nearby."
                 )
             distance = agent.position.distance_to(target.position)
             if distance > reach:
                 return (
-                    f"Entity {target_id} is out of earshot ({distance:.0f} tiles away; "
+                    f"Agent {target_id} is out of earshot ({distance:.0f} tiles away; "
                     f"your voice carries {reach:g}). Nothing was sent. Move closer first."
                 )
             self._deliver_message(agent, target, message, world_state)
@@ -1562,7 +1563,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         for builder_id, message in markers:
             memory_store.add(MemoryEntry(
                 tick=world_state.tick,
-                summary=f"Read marker from Entity {builder_id}: {message}",
+                summary=f"Read marker from Agent {builder_id}: {message}",
                 importance=0.7,
             ))
 
@@ -1587,21 +1588,21 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             return "You tried to give something but the target or resource wasn't clear."
 
         if target_id not in world_state.agents:
-            return f"Entity {target_id} doesn't exist."
+            return f"Agent {target_id} doesn't exist."
 
         target = world_state.agents[target_id]
 
         # Must be within communication range
         comm_range = self.config.agent_communication_range
         if agent.position.distance_to(target.position) > comm_range:
-            return f"Entity {target_id} is too far away. Move closer first."
+            return f"Agent {target_id} is too far away. Move closer first."
 
         if resource not in agent.inventory:
             inv_str = ", ".join(agent.inventory) if agent.inventory else "empty"
             return f"You don't have {resource} in your inventory. Carrying: {inv_str}."
 
         if len(target.inventory) >= self.config.agent_carry_capacity:
-            return f"Entity {target_id}'s inventory is full — they can't carry more."
+            return f"Agent {target_id}'s inventory is full — they can't carry more."
 
         # Transfer the resource
         agent.inventory.remove(resource)
@@ -1611,7 +1612,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         target_ms = MemoryStore(target.memories, target.capabilities.memory_capacity)
         target_ms.add(MemoryEntry(
             tick=world_state.tick,
-            summary=f"Received {resource} from Entity {agent.id}",
+            summary=f"Received {resource} from Agent {agent.id}",
             importance=0.7,
         ))
 
@@ -1717,7 +1718,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         accepted = len(rule.accepted_by)
         told = (
             f'You accepted rule #{rule.rule_id}: "{rule.text}". '
-            f"{accepted} of {population} entities have accepted it."
+            f"{accepted} of {population} agents have accepted it."
         )
 
         needed = rule.votes_needed(population, self.config.rule_establishment_threshold)
@@ -2047,7 +2048,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             teach_ms = MemoryStore(receiver.memories, receiver.capabilities.memory_capacity)
             teach_ms.add(MemoryEntry(
                 tick=tick,
-                summary=f"Learned {taught} from Entity {sender.id}",
+                summary=f"Learned {taught} from Agent {sender.id}",
                 importance=0.8,
             ))
 
@@ -2146,7 +2147,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 markers = read_marker(tile)
                 if markers:
                     for builder_id, message in markers[:3]:
-                        parts.append(f'Marker from Entity {builder_id}: "{message}"')
+                        parts.append(f'Marker from Agent {builder_id}: "{message}"')
                 else:
                     parts.append("No readable markers here.")
             else:
@@ -2157,11 +2158,11 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 parts.append(action_feedback)
             elif action.target_agent_id not in (None, -1):
                 said = f'"{(action.message or "")[:80]}"'
-                parts.append(f"You told Entity {action.target_agent_id}: {said}.")
+                parts.append(f"You told Agent {action.target_agent_id}: {said}.")
             else:
                 heard = [other.id for other in self._get_agents_in_comm_range(agent, world_state)]
                 said = f'"{(action.message or "")[:80]}"'
-                parts.append(f"You said: {said}. {_entities(heard)} heard you.")
+                parts.append(f"You said: {said}. {_agents(heard)} heard you.")
 
         elif action.type == ActionType.COMPOSE:
             if action_feedback:
@@ -2203,7 +2204,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 rtype = action.resource_type or "resource"
                 target = action.target_agent_id
                 inv_str = ", ".join(agent.inventory) if agent.inventory else "nothing"
-                parts.append(f"You gave {rtype} to Entity {target}. Carrying: {inv_str}.")
+                parts.append(f"You gave {rtype} to Agent {target}. Carrying: {inv_str}.")
 
         elif action.type == ActionType.REPAIR:
             if action_feedback:
@@ -2242,8 +2243,8 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 parts.append(f"Structures here: {'; '.join(struct_descs[:3])}.")
 
         if vis_agents_list:
-            agent_strs = [f"Entity {a.id} at [{a.position.x}, {a.position.y}]" for a in vis_agents_list[:5]]
-            parts.append(f"Nearby entities: {', '.join(agent_strs)}.")
+            agent_strs = [f"Agent {a.id} at [{a.position.x}, {a.position.y}]" for a in vis_agents_list[:5]]
+            parts.append(f"Nearby agents: {', '.join(agent_strs)}.")
 
         # Note critical needs
         if agent.needs.any_critical():

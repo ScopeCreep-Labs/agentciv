@@ -231,7 +231,7 @@ async def _evaluate_composition(
 
     prompt = f"""You are evaluating a COMPOSITION of existing structures in a world simulation.
 
-An entity is attempting to combine these structures that exist on the same tile:
+An agent is attempting to combine these structures that exist on the same tile:
 {chr(10).join(f'- {d}' for d in input_descs)}
 
 The existing structure types in this world are: shelter (reduces degradation), storage (holds resources), marker (persistent message), path (reduces movement cost).

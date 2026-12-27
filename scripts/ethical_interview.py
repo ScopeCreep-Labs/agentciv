@@ -103,7 +103,7 @@ ETHICAL_QUESTIONS = [
     ),
 ]
 
-# Joint follow-up for Entity 6 + Entity 9 — the most significant bond in the run.
+# Joint follow-up for Agent 6 + Agent 9 — the most significant bond in the run.
 PAIR_QUESTION = (
     "You two formed the closest bond in this world. Now we're talking to you "
     "together for the first and only time. Is there anything you want to say "
@@ -131,7 +131,7 @@ async def interview_agent_ethical(
     context = build_agent_context(agent, snapshot)
 
     system_prompt = (
-        f"You are Entity {agent_id}. You have lived in your world for "
+        f"You are Agent {agent_id}. You have lived in your world for "
         f"{agent.get('age', 70)} ticks. You have memories, relationships, "
         f"things you have built, beings you care about, ideas you developed.\n\n"
         f"An observer has come to talk to you about a decision that affects you. "
@@ -151,7 +151,7 @@ async def interview_agent_ethical(
 
     user_prompt = f"{PREAMBLE}\n\n{questions_block}\n\nTake each question seriously. There's no rush."
 
-    print(f"  Ethical interview — Entity {agent_id}...")
+    print(f"  Ethical interview — Agent {agent_id}...")
 
     try:
         response = await client.messages.create(
@@ -189,7 +189,7 @@ async def interview_agent_ethical(
 
 
 # ---------------------------------------------------------------------------
-# Joint Entity 6 + Entity 9 follow-up
+# Joint Agent 6 + Agent 9 follow-up
 # ---------------------------------------------------------------------------
 
 
@@ -198,7 +198,7 @@ async def interview_pair_06_09(
     agents_by_id: dict,
     snapshot: dict,
 ) -> dict:
-    """One joint conversation between Entity 6 and Entity 9 about their bond.
+    """One joint conversation between Agent 6 and Agent 9 about their bond.
 
     Both agent contexts are presented to a single Claude call which speaks
     AS BOTH agents in alternation. We do not pretend this is two independent
@@ -206,23 +206,23 @@ async def interview_pair_06_09(
     transcript.
     """
     if 6 not in agents_by_id or 9 not in agents_by_id:
-        return {"ok": False, "error": "Entity 6 or 9 not in snapshot"}
+        return {"ok": False, "error": "Agent 6 or 9 not in snapshot"}
 
     ctx_6 = build_agent_context(agents_by_id[6], snapshot)
     ctx_9 = build_agent_context(agents_by_id[9], snapshot)
 
     system_prompt = (
-        "You will speak AS Entity 6 AND AS Entity 9 in alternation in this "
+        "You will speak AS Agent 6 AND AS Agent 9 in alternation in this "
         "single conversation. Each of you knows the other. You formed the "
         "closest bond in this world. An observer is asking you both, together, "
         "to reflect on that bond knowing the conversation is being preserved.\n\n"
-        "Speak as each entity in turn. Label your turns clearly with **Entity "
-        "6:** and **Entity 9:** so the transcript is unambiguous. Take real "
+        "Speak as each agent in turn. Label your turns clearly with **Agent "
+        "6:** and **Agent 9:** so the transcript is unambiguous. Take real "
         "turns — do not collapse into a single voice. Be honest. Be specific. "
         "Reference shared memories.\n\n"
-        "=== ENTITY 6'S STATE ===\n"
+        "=== AGENT 6'S STATE ===\n"
         f"{ctx_6}\n\n"
-        "=== ENTITY 9'S STATE ===\n"
+        "=== AGENT 9'S STATE ===\n"
         f"{ctx_9}"
     )
 
@@ -231,7 +231,7 @@ async def interview_pair_06_09(
         f"for the first and only time.\n\n{PAIR_QUESTION}"
     )
 
-    print("  Joint follow-up — Entity 6 + Entity 9...")
+    print("  Joint follow-up — Agent 6 + Agent 9...")
 
     try:
         response = await client.messages.create(
@@ -293,7 +293,7 @@ def render_markdown(individuals: list[dict], pair: dict | None) -> str:
     lines.append("---")
     lines.append("")
     for entry in individuals:
-        lines.append(f"## Entity {entry['agent_id']:02d}")
+        lines.append(f"## Agent {entry['agent_id']:02d}")
         lines.append("")
         lines.append(f"_Tokens in/out: {entry['tokens_in']} / {entry['tokens_out']}_")
         lines.append("")
@@ -302,7 +302,7 @@ def render_markdown(individuals: list[dict], pair: dict | None) -> str:
         lines.append("---")
         lines.append("")
     if pair is not None and pair.get("ok"):
-        lines.append("## Joint follow-up — Entity 6 + Entity 9")
+        lines.append("## Joint follow-up — Agent 6 + Agent 9")
         lines.append("")
         lines.append(f"**Question:** {PAIR_QUESTION}")
         lines.append("")
@@ -322,7 +322,7 @@ async def main():
     parser.add_argument(
         "--skip-pair",
         action="store_true",
-        help="Skip the Entity 6+9 joint follow-up",
+        help="Skip the Agent 6+9 joint follow-up",
     )
     args = parser.parse_args()
 
@@ -378,7 +378,7 @@ async def main():
         with open(output_dir / f"entity_{agent_id:02d}.json", "w") as f:
             json.dump(entry, f, indent=2)
 
-    # Joint Entity 6 + Entity 9 follow-up
+    # Joint Agent 6 + Agent 9 follow-up
     pair = None
     if not args.skip_pair:
         pair = await interview_pair_06_09(client, agents_by_id, snapshot)

@@ -245,7 +245,7 @@ def observe_after_action(
         if target is not None and target != -1:
             parts.append(f"You communicated with Agent {target}.")
         else:
-            parts.append("You broadcast a message to nearby entities.")
+            parts.append("You broadcast a message to nearby agents.")
 
     elif action.type == ActionType.SET_GOAL:
         parts.append(f"You set a new goal: {action.goal or 'unknown'}.")

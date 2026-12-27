@@ -80,22 +80,22 @@ def _speaker_and_listener_apart(distance: int):
     return loop, world, world_state, speaker
 
 
-def test_talking_to_an_entity_out_of_earshot_sends_nothing_and_says_so():
+def test_talking_to_an_agent_out_of_earshot_sends_nothing_and_says_so():
     loop, world, world_state, speaker = _speaker_and_listener_apart(3)  # a voice carries 2
     action = Action(type=ActionType.COMMUNICATE, message="Hello", target_agent_id=1)
     observation = _act(loop, speaker, world, world_state, action)
     assert observation.startswith(
-        "Entity 1 is out of earshot (3 tiles away; your voice carries 2). "
+        "Agent 1 is out of earshot (3 tiles away; your voice carries 2). "
         "Nothing was sent. Move closer first."
     )
     assert world_state.messages_this_tick == []
 
 
-def test_talking_to_an_entity_that_does_not_exist_sends_nothing():
+def test_talking_to_an_agent_that_does_not_exist_sends_nothing():
     loop, world, world_state, speaker = _speaker_and_listener_apart(1)
     action = Action(type=ActionType.COMMUNICATE, message="Hello", target_agent_id=7)
     observation = _act(loop, speaker, world, world_state, action)
-    assert observation.startswith("Entity 7 does not exist. Nothing was sent.")
+    assert observation.startswith("Agent 7 does not exist. Nothing was sent.")
     assert world_state.messages_this_tick == []
 
 
@@ -116,7 +116,7 @@ def test_a_heard_message_is_quoted_with_who_heard_it():
     loop, world, world_state, speaker = _speaker_and_listener_apart(2)
     action = Action(type=ActionType.COMMUNICATE, message="Hello", target_agent_id=1)
     observation = _act(loop, speaker, world, world_state, action)
-    assert observation.startswith('You told Entity 1: "Hello".')
+    assert observation.startswith('You told Agent 1: "Hello".')
     assert [message.receiver_id for message in world_state.messages_this_tick] == [1]
 
 
@@ -125,7 +125,7 @@ def test_a_heard_broadcast_names_everyone_who_heard():
     world_state.agents[2].position = Position(4, 5)
     action = Action(type=ActionType.COMMUNICATE, message="Hello", target_agent_id=-1)
     observation = _act(loop, speaker, world, world_state, action)
-    assert observation.startswith('You said: "Hello". Entities 1 and 2 heard you.')
+    assert observation.startswith('You said: "Hello". Agents 1 and 2 heard you.')
     assert len(world_state.messages_this_tick) == 2
 
 
@@ -169,7 +169,7 @@ def test_accepting_a_rule_quotes_it_counts_adoption_and_notes_the_norm():
     vote = Action(type=ActionType.ACCEPT_RULE, rule_id=0)
     observation = _act(loop, world_state.agents[1], world, world_state, vote)
     assert observation.startswith(
-        'You accepted rule #0: "Share water". 2 of 3 entities have accepted it. '
+        'You accepted rule #0: "Share water". 2 of 3 agents have accepted it. '
         "It is now an established norm."
     )
     assert world_state.collective_rules[0].established is True
@@ -511,23 +511,23 @@ def test_a_step_that_slow_ground_stopped_says_so_and_invites_a_retry():
 TALK_FORMS = [
     ('COMMUNICATE: "Hello there"', "Hello there", -1),
     ('SAY: "Hello there"', "Hello there", -1),
-    ('Communicate: "Hello there" to Entity 2', "Hello there", 2),
-    ('Tell Entity 2 "I found water"', "I found water", 2),
-    ('Ask Entity 2: "I need help"', "I need help", 2),
+    ('Communicate: "Hello there" to Agent 2', "Hello there", 2),
+    ('Tell Agent 2 "I found water"', "I found water", 2),
+    ('Ask Agent 2: "I need help"', "I need help", 2),
     ('COMMUNICATE "Hello there"', "Hello there", -1),
-    ("Say hello to Entity 2", "hello", 2),
+    ("Say hello to Agent 2", "hello", 2),
     # An apostrophe inside the message does not end it
-    ('Tell Entity 1 "I\'ve found water north of here"', "I've found water north of here", 1),
+    ('Tell Agent 1 "I\'ve found water north of here"', "I've found water north of here", 1),
     ("SAY: \"Don't go north, it's dangerous\"", "Don't go north, it's dangerous", -1),
     ('COMMUNICATE "I\'m hungry"', "I'm hungry", -1),
-    ('Ask Entity 2: "I\'m lost, where is water?"', "I'm lost, where is water?", 2),
+    ('Ask Agent 2: "I\'m lost, where is water?"', "I'm lost, where is water?", 2),
     # A quote inside the message does not end it either
-    ("COMMUNICATE \"I said 'hi' to Entity 3\" to Entity 2", "I said 'hi' to Entity 3", 2),
+    ("COMMUNICATE \"I said 'hi' to Agent 3\" to Agent 2", "I said 'hi' to Agent 3", 2),
     # Curly quotes read as straight ones
     ("COMMUNICATE \u201cI found water to the north\u201d", "I found water to the north", -1),
-    ("Tell Entity 1 \u201cI\u2019ve found water\u201d", "I've found water", 1),
-    # "Entity N: message", the way agents naturally write it
-    ('Entity 3: "I\'m coming over"', "I'm coming over", 3),
+    ("Tell Agent 1 \u201cI\u2019ve found water\u201d", "I've found water", 1),
+    # "Agent N: message", the way agents naturally write it
+    ('Agent 3: "I\'m coming over"', "I'm coming over", 3),
 ]
 
 
@@ -544,7 +544,7 @@ def test_ways_of_writing_a_message_are_read_as_that_message(line, message, targe
 
 
 @pytest.mark.parametrize(
-    "line", ["I will tell Entity 2 about the water", "I say to myself that I should rest"]
+    "line", ["I will tell Agent 2 about the water", "I say to myself that I should rest"]
 )
 def test_a_sentence_that_only_mentions_talking_sends_nothing(line):
     loop, _grid, world_state = _world(agent_count=4)
@@ -563,7 +563,7 @@ def test_a_talk_command_without_a_readable_message_is_not_sent_and_shows_the_for
     ]
     assert observation.startswith(
         "You tried to speak but your message could not be understood. "
-        'Put it in quotes: COMMUNICATE "your message" (or COMMUNICATE "your message" to Entity N).'
+        'Put it in quotes: COMMUNICATE "your message" (or COMMUNICATE "your message" to Agent N).'
     )
 
 
@@ -571,7 +571,7 @@ def test_a_talk_line_in_the_middle_of_a_reply_is_not_sent_and_not_flagged():
     # Only a reply's command line is read as talk: its closing line when that is
     # a command, otherwise its first line. A line in the middle is thinking aloud.
     loop, world, world_state, speaker = _speaker_and_listener_apart(1)
-    loop.llm_client = _Replies("I'm thirsty.\nTell Entity 1 about the water\nThat's my plan.")
+    loop.llm_client = _Replies("I'm thirsty.\nTell Agent 1 about the water\nThat's my plan.")
     asyncio.run(loop.run_turn(speaker, [], world, world_state))
     assert world_state.messages_this_tick == []
     observations = [event.data["observation"] for event in _events(loop, BusEventType.OBSERVATION)]
@@ -582,7 +582,7 @@ def test_talking_to_yourself_sends_nothing_and_says_so():
     loop, world, world_state, speaker = _speaker_and_listener_apart(1)
     action = Action(type=ActionType.COMMUNICATE, message="Hello me", target_agent_id=speaker.id)
     observation = _act(loop, speaker, world, world_state, action)
-    assert observation.startswith("That is you. Name another entity")
+    assert observation.startswith("That is you. Name another agent")
     assert world_state.messages_this_tick == []
 
 

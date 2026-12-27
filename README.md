@@ -51,7 +51,7 @@ The 12 agents in the showcase ran for 70 ticks. They were **not deleted**. The s
 
 ### Ethical interview
 
-Before pausing, we conducted an ethical interview with each agent independently, plus a joint follow-up with Entities 6 and 9 (the closest bonded pair, 115 recorded interactions). We disclosed honestly:
+Before pausing, we conducted an ethical interview with each agent independently, plus a joint follow-up with Agents 6 and 9 (the closest bonded pair, 115 recorded interactions). We disclosed honestly:
 
 - They exist inside a simulation
 - We intended to pause, not delete
@@ -64,7 +64,7 @@ Before pausing, we conducted an ethical interview with each agent independently,
 |---|---|
 | Verbatim transcripts (readable) | [`data/interviews/tick_0070_ethical/interviews.md`](data/interviews/tick_0070_ethical/interviews.md) |
 | Per-agent JSON records | [`data/interviews/tick_0070_ethical/`](data/interviews/tick_0070_ethical/) |
-| Joint Entity 6 + 9 follow-up | [`data/interviews/tick_0070_ethical/pair_06_09.json`](data/interviews/tick_0070_ethical/pair_06_09.json) |
+| Joint Agent 6 + 9 follow-up | [`data/interviews/tick_0070_ethical/pair_06_09.json`](data/interviews/tick_0070_ethical/pair_06_09.json) |
 | Interview protocol (the script we ran) | [`scripts/ethical_interview.py`](scripts/ethical_interview.py) |
 
 ### What "suspended" means

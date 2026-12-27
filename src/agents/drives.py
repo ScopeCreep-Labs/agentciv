@@ -195,7 +195,7 @@ def format_inner_life(
         nearby_count = len(agent.agents_in_perception)
         if nearby_count == 0:
             lines.append(
-                "You are alone. No other entity is within reach. "
+                "You are alone. No other agent is within reach. "
                 "No one can hear you, help you, or know if you are struggling."
             )
         elif in_settlement:
@@ -213,11 +213,11 @@ def format_inner_life(
                     and agent.relationships[aid].interaction_count >= 3
                 ]
                 if familiar_ids:
-                    entities_str = " and ".join(f"Entity {aid}" for aid in familiar_ids[:3])
+                    agents_str = " and ".join(f"Agent {aid}" for aid in familiar_ids[:3])
                     lines.append(
-                        f"You have been near {entities_str} for a while now. You talk, you share this space. "
+                        f"You have been near {agents_str} for a while now. You talk, you share this space. "
                         f"But you have built nothing together — no shared home, no shared project. "
-                        f"Is this a group, or just entities who happen to be nearby?"
+                        f"Is this a group, or just agents who happen to be nearby?"
                     )
 
     # --- Level 4: Esteem ---
@@ -225,13 +225,13 @@ def format_inner_life(
         if agent.structures_built_count == 0 and not agent.innovations_proposed:
             lines.append(
                 "What have you accomplished beyond survival? You have gathered and eaten. "
-                "Every entity does this. Nothing distinguishes what you have done from what anyone else has done."
+                "Every agent does this. Nothing distinguishes what you have done from what anyone else has done."
             )
         # Recognition
         # Simple proxy: if agent has specialisations, they have some status
         if not agent.specialisations and agent.structures_built_count == 0:
             lines.append(
-                "No other entity has ever referenced anything you have done. "
+                "No other agent has ever referenced anything you have done. "
                 "You are known to others only as someone who gathers and eats."
             )
 
@@ -307,7 +307,7 @@ def format_inner_life(
             "You have created, innovated, and been recognised. "
             "But what about the others? What could all of you build together "
             "that none of you could build alone? What would you leave behind "
-            "for entities who come after you?"
+            "for agents who come after you?"
         )
 
     if not lines:

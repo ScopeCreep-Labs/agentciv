@@ -118,7 +118,7 @@ def test_an_agent_is_told_where_the_vote_stands_and_what_it_still_needs():
 
     # Five of twelve said yes and nobody said no. That used to read as 100%
     assert told == (
-        'You accepted rule #0: "Share water". 5 of 12 entities have accepted it. '
+        'You accepted rule #0: "Share water". 5 of 12 agents have accepted it. '
         "3 more must accept it to make it an established norm."
     )
     assert world_state.collective_rules[0].established is False
@@ -131,7 +131,7 @@ def test_an_agent_is_told_where_the_vote_stands_and_what_it_still_needs():
     told = _accept(loop, world, world_state, 7)
 
     assert told == (
-        'You accepted rule #0: "Share water". 8 of 12 entities have accepted it. '
+        'You accepted rule #0: "Share water". 8 of 12 agents have accepted it. '
         "It is now an established norm."
     )
     assert world_state.collective_rules[0].established is True
@@ -227,16 +227,16 @@ def test_every_row_of_the_table_at_the_vote_in_the_prompt_the_api_and_the_tick_r
         a for a in range(population) if a not in rule.accepted_by and a not in rule.ignored_by
     ]
     reader = undecided[0] if undecided else no_voters[0]
-    votes = f"{yes} of {population} entities have accepted it"
+    votes = f"{yes} of {population} agents have accepted it"
     if established:
         expected = [f'Rule #0: "Share water" (established, {votes})']
     else:
         more = VOTES_TO_ESTABLISH[population] - yes
         expected = [
             (
-                f'Rule #0: "Share water" (proposed by Entity 0, {votes}, '
+                f'Rule #0: "Share water" (proposed by Agent 0, {votes}, '
                 f"needs {more} more to establish. BENEFIT IF ESTABLISHED: {BENEFIT} "
-                "for ALL entities. Use ACCEPT_RULE #0 to vote yes)"
+                "for ALL agents. Use ACCEPT_RULE #0 to vote yes)"
             )
         ]
     assert _prompt_rule_list(loop, world, world_state, reader) == expected
@@ -263,7 +263,7 @@ def test_an_agent_that_accepted_is_told_how_many_more_are_needed():
 
     assert _prompt_rule_list(loop, world, world_state, 1) == [
         (
-            'Rule #0: "Share water" (you accepted this, 2 of 12 entities have accepted it, '
+            'Rule #0: "Share water" (you accepted this, 2 of 12 agents have accepted it, '
             "needs 6 more)"
         )
     ]
@@ -305,7 +305,7 @@ def test_agents_that_arrive_later_do_not_undo_an_established_rule():
     assert (listed.rules[0].established, listed.established_count) == (True, 1)
     assert listed.rules[0].adoption_rate == pytest.approx(6 / 15)
     assert _prompt_rule_list(loop, world, world_state, 11) == [
-        'Rule #0: "Share water" (established, 6 of 15 entities have accepted it)'
+        'Rule #0: "Share water" (established, 6 of 15 agents have accepted it)'
     ]
 
 

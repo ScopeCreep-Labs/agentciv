@@ -120,7 +120,7 @@ def deterministic_action(
             return Action(
                 type=ActionType.MOVE,
                 direction=(dx, dy),
-                reasoning="Wandering toward nearby entity.",
+                reasoning="Wandering toward nearby agent.",
             )
 
     # --- Random exploration (biased away from current position) ---
@@ -308,19 +308,19 @@ def build_prompt(
     goals_str = _format_goals(agent.goals)
     plan_str = _format_plan(agent.plan)
 
-    prompt = f"""You exist in a world alongside other entities like you. You were not given a name, a role, or instructions on how to behave. What you do is up to you.
+    prompt = f"""You exist in a world alongside other agents like you. You were not given a name, a role, or instructions on how to behave. What you do is up to you.
 
 Think out loud — express your inner thoughts naturally, as if talking to yourself. What do you notice? What do you want? What worries you? What interests you? Be specific and personal.
 
 YOUR STATE:
 - Position: [{agent.position.x}, {agent.position.y}]
 - Needs: [{needs_str}] (these are your survival resources — when they drop low, your capabilities degrade. Gather resources from nearby tiles, then consume them from your inventory to restore needs.)
-- Social Wellbeing: {agent.wellbeing:.2f} (this reflects your social fulfilment — it increases when you interact with or stay near other entities, and decays when you are alone)
-- Curiosity: {agent.curiosity:.2f} (your drive to explore and discover — increases from visiting new places, meeting new entities, building, and innovating. When low, your perception narrows.)
+- Social Wellbeing: {agent.wellbeing:.2f} (this reflects your social fulfilment — it increases when you interact with or stay near other agents, and decays when you are alone)
+- Curiosity: {agent.curiosity:.2f} (your drive to explore and discover — increases from visiting new places, meeting new agents, building, and innovating. When low, your perception narrows.)
 - Capabilities: perception range {caps.perception_range:.1f}, movement speed {caps.movement_speed:.1f}
 
 WHAT YOU CAN PERCEIVE:
-- Nearby entities: {nearby_agents_str}
+- Nearby agents: {nearby_agents_str}
 - Nearby resources: {nearby_resources_str}
 
 YOUR MEMORY:
@@ -336,11 +336,11 @@ HOW THE WORLD WORKS:
 - You can GATHER resources from tiles you stand on (e.g. "gather water"). This adds them to your inventory.
 - You can CONSUME resources from your inventory to restore your needs (e.g. "consume food").
 - You can BUILD structures on your tile if you have the right resources: shelter (water + material), storage (food + material), marker (material), path (material + material).
-- You can COMMUNICATE with nearby entities — say anything you want.
+- You can COMMUNICATE with nearby agents — say anything you want.
 - You can MOVE in any direction: north, south, east, west, northeast, northwest, southeast, southwest.
 - You can SET_GOAL and UPDATE_PLAN to organise your thinking over time.
 - You can COMPOSE two structures into something more advanced, or PROPOSE_INNOVATION to invent something entirely new.
-- You can PROPOSE_RULE to suggest a norm for how entities should behave, or ACCEPT_RULE / IGNORE_RULE for rules others propose.
+- You can PROPOSE_RULE to suggest a norm for how agents should behave, or ACCEPT_RULE / IGNORE_RULE for rules others propose.
 
 What are you thinking? What do you do next?"""
 

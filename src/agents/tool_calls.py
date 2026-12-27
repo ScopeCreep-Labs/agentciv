@@ -68,7 +68,7 @@ def tool_definitions() -> list[dict]:
         "enum": list(RESOURCES),
         "description": "Which resource.",
     }
-    entity = {"type": "integer", "description": "The id of another entity."}
+    other_agent_id = {"type": "integer", "description": "The id of another agent."}
     return [
         _tool(
             "gather",
@@ -78,14 +78,14 @@ def tool_definitions() -> list[dict]:
         ),
         _tool(
             "move",
-            "Move one tile. Give exactly one of direction, toward_entity_id or to.",
+            "Move one tile. Give exactly one of direction, toward_agent_id or to.",
             {
                 "direction": {
                     "type": "string",
                     "enum": list(DIRECTIONS),
                     "description": "The way to go.",
                 },
-                "toward_entity_id": {**entity, "description": "One step toward this entity."},
+                "toward_agent_id": {**other_agent_id, "description": "One step toward this agent."},
                 "to": {
                     "type": "array",
                     "items": {"type": "integer"},
@@ -124,17 +124,17 @@ def tool_definitions() -> list[dict]:
         ),
         _tool(
             "give",
-            "Hand one unit of a resource from your inventory to a nearby entity.",
-            {"resource": resource, "to_entity_id": entity},
-            ("resource", "to_entity_id"),
+            "Hand one unit of a resource from your inventory to a nearby agent.",
+            {"resource": resource, "to_agent_id": other_agent_id},
+            ("resource", "to_agent_id"),
         ),
         _tool(
             "communicate",
-            "Say something to nearby entities, or to one entity by its id.",
+            "Say something to nearby agents, or to one agent by its id.",
             {
                 "message": {"type": "string", "description": "What to say."},
-                "to_entity_id": {
-                    **entity,
+                "to_agent_id": {
+                    **other_agent_id,
                     "description": "Leave out to speak to everyone nearby.",
                 },
             },
@@ -160,7 +160,7 @@ def tool_definitions() -> list[dict]:
         ),
         _tool(
             "propose_rule",
-            "Propose a collective agreement for all entities.",
+            "Propose a collective agreement for all agents.",
             {"text": {"type": "string", "description": "The rule."}},
             ("text",),
         ),
@@ -256,9 +256,9 @@ def _give(call, arguments, agent, world_state):
     resource = _resource(call, arguments)
     if resource is None:
         return _no_resource(call, arguments)
-    target = _integer(arguments, "to_entity_id")
+    target = _integer(arguments, "to_agent_id")
     if target is None:
-        return _problem("give needs a resource and the id of the entity to give it to.")
+        return _problem("give needs a resource and the id of the agent to give it to.")
     return Action(type=ActionType.GIVE, resource_type=resource, target_agent_id=target)
 
 
@@ -266,12 +266,12 @@ def _communicate(call, arguments, agent, world_state):
     message = _text(arguments, "message")
     if message is None:
         return _problem("communicate needs a message.")
-    if arguments.get("to_entity_id") is not None:
+    if arguments.get("to_agent_id") is not None:
         # An id that is not a number must not turn a private word into a broadcast
-        target = _integer(arguments, "to_entity_id")
+        target = _integer(arguments, "to_agent_id")
         if target is None:
             return _problem(
-                "communicate needs the entity's id as a number, or no id to speak "
+                "communicate needs the agent's id as a number, or no id to speak "
                 "to everyone nearby."
             )
         return Action(type=ActionType.COMMUNICATE, message=message, target_agent_id=target)
@@ -280,11 +280,11 @@ def _communicate(call, arguments, agent, world_state):
 
 def _move(call, arguments, agent, world_state):
     direction = arguments.get("direction")
-    toward = arguments.get("toward_entity_id")
+    toward = arguments.get("toward_agent_id")
     to = arguments.get("to")
 
     if sum(option is not None for option in (direction, toward, to)) != 1:
-        return _problem("move needs one of direction, toward_entity_id or to.")
+        return _problem("move needs one of direction, toward_agent_id or to.")
 
     if direction is not None:
         vector = DIRECTIONS.get(direction) if isinstance(direction, str) else None
@@ -293,19 +293,19 @@ def _move(call, arguments, agent, world_state):
         return Action(type=ActionType.MOVE, direction=vector)
 
     if toward is not None:
-        other_id = _integer(arguments, "toward_entity_id")
+        other_id = _integer(arguments, "toward_agent_id")
         if other_id is None:
-            return _problem("move needs the entity's id as a number.")
+            return _problem("move needs the agent's id as a number.")
         other = world_state.agents.get(other_id)
         if other is None:
-            return _problem(f"There is no Entity {other_id}.")
+            return _problem(f"There is no Agent {other_id}.")
         step = (
             _sign(other.position.x - agent.position.x),
             _sign(other.position.y - agent.position.y),
         )
         if step == (0, 0):
             return _problem(
-                f"You are already at Entity {other_id}'s tile, so there is nowhere to move."
+                f"You are already at Agent {other_id}'s tile, so there is nowhere to move."
             )
         return Action(type=ActionType.MOVE, direction=step)
 
@@ -432,7 +432,8 @@ def describe_calls(calls: list[ToolCall]) -> str:
         if call.arguments is None:
             parts.append(f"{call.name} (which could not be read)")
         else:
-            given = ", ".join(f"{key}={value!r}" for key, value in call.arguments.items())
+            offered = _as_offered(call.arguments)
+            given = ", ".join(f"{key}={value!r}" for key, value in offered.items())
             parts.append(f"{call.name}({given})")
     return "; ".join(parts)
 
@@ -487,6 +488,26 @@ def _unreadable(call: ToolCall) -> str:
     return f"Your call to {call.name} could not be understood: {call.error}."
 
 
+# Argument names as they were first offered. A call may still carry them;
+# nothing offers them any more.
+_EARLIER_ARGUMENTS = {
+    "to_entity_id": "to_agent_id",
+    "toward_entity_id": "toward_agent_id",
+}
+
+
+def _as_offered(arguments: dict) -> dict:
+    """A call's arguments, with any earlier argument name replaced by its own.
+
+    A call that carries both names for one argument is read by the name in use.
+    """
+    offered = {_EARLIER_ARGUMENTS.get(name, name): value for name, value in arguments.items()}
+    offered.update(
+        {name: value for name, value in arguments.items() if name not in _EARLIER_ARGUMENTS}
+    )
+    return offered
+
+
 def _action(call: ToolCall, agent: AgentState, world_state: WorldState) -> Action:
     """One action call: the action it asks for, or a wait that says why not."""
     if call.arguments is None:
@@ -494,4 +515,4 @@ def _action(call: ToolCall, agent: AgentState, world_state: WorldState) -> Actio
     read = _ACTIONS.get(call.name)
     if read is None:
         return _problem(f"You called '{call.name}', which is not an action you can take.")
-    return read(call, call.arguments, agent, world_state)
+    return read(call, _as_offered(call.arguments), agent, world_state)

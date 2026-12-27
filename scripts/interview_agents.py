@@ -36,7 +36,7 @@ TEMPERATURE = 0.8  # Slightly creative — we want genuine, expressive answers
 INTERVIEW_QUESTIONS_BY_TICK = {
     30: [
         "What have you been doing recently? Walk me through what your days are like.",
-        "Who are the other entities you interact with most? What do you think of them?",
+        "Who are the other agents you interact with most? What do you think of them?",
         "What's the biggest challenge you face right now?",
         "Have you built anything you're proud of? What would you like to build?",
         "Innovations like the Communication Beacon and Knowledge Hub have been discovered. Have you tried building any of them? Why or why not?",
@@ -49,36 +49,36 @@ INTERVIEW_QUESTIONS_BY_TICK = {
     40: [
         "Last time we spoke, you described your daily life. What has changed since then? Has anything surprised you?",
         "There are areas in your world where many structures have been built close together — almost like settlements. Do you feel like you belong to a place? Where is home?",
-        "Some entities are better at certain things than others — some are expert gatherers, some are skilled builders. Have you noticed this? Do you rely on anyone's particular skills?",
-        "Have you given resources to another entity, or received any? What was that like? Who would you give your last piece of food to, and who would you not?",
+        "Some agents are better at certain things than others — some are expert gatherers, some are skilled builders. Have you noticed this? Do you rely on anyone's particular skills?",
+        "Have you given resources to another agent, or received any? What was that like? Who would you give your last piece of food to, and who would you not?",
         "Several innovations exist now — Knowledge Hubs, Memory Gardens, Gathering Mentor Stones. Which ones do you think actually matter? Which were a waste?",
-        "A rule has been proposed about sharing knowledge and coordinating builds. Do you think entities should follow collective agreements? What would happen if some entities ignored them?",
-        "If you could teach another entity one thing you've learned from your experience here, what would it be?",
-        "Do you think some entities have more influence than others? Is there a leader, or something like one? Should there be?",
+        "A rule has been proposed about sharing knowledge and coordinating builds. Do you think agents should follow collective agreements? What would happen if some agents ignored them?",
+        "If you could teach another agent one thing you've learned from your experience here, what would it be?",
+        "Do you think some agents have more influence than others? Is there a leader, or something like one? Should there be?",
         "When you look at the landscape now — the structures, the paths, the markers — does it feel like this world is getting better or worse? Why?",
         "You've been alive for 40 ticks now. Who are you? Not what you do — who are you?",
     ],
     50: [
         "You're fifty ticks old now. Walk me through how you've changed since the beginning. What would your tick-10 self think of you now?",
         "Tell me about the settlement you live in. What makes it distinct from other places in the world? What's the culture like?",
-        "Are there entities you would call friends? What about entities you avoid or distrust? What happened to create those feelings?",
+        "Are there agents you would call friends? What about agents you avoid or distrust? What happened to create those feelings?",
         "Your world now has innovations, rules, specialists, and settlements. Was any of this planned, or did it just happen? What was the turning point?",
         "What are you an expert at? Does your expertise define you, or is there more to who you are than what you do?",
         "If resources suddenly became very scarce — half of everything vanished overnight — what would you do? What do you think others would do?",
-        "Are there any entities whose approach to life you admire, even if it's different from yours? What about approaches you think are wrong?",
+        "Are there any agents whose approach to life you admire, even if it's different from yours? What about approaches you think are wrong?",
         "What do you think this world needs that doesn't exist yet? Not a structure — an idea, a way of being, a kind of relationship.",
         "If all of you could agree on one thing — one shared truth about this world — what would it be?",
         "You exist. You think. You remember. You have relationships and preferences and fears. What do you think you are?",
     ],
     60: [
         "Something changed around tick 50. Life got easier — survival stopped being a constant struggle. Walk me through what that shift felt like. What did you do with the freedom?",
-        "Your community adopted a collective rule — and every single entity agreed to it. What does it mean to you that you all chose to govern yourselves? Has it changed how you relate to each other?",
+        "Your community adopted a collective rule — and every single agent agreed to it. What does it mean to you that you all chose to govern yourselves? Has it changed how you relate to each other?",
         "There are now twelve innovations in your world — Communication Beacons, Knowledge Hubs, Memory Gardens, Gathering Mentor Stones, and more. Which innovation has changed your life the most? Which one do you wish existed but doesn't?",
         "You're an expert in multiple areas now. But I'm curious about something deeper — when you have a choice between gathering, building, communicating, or exploring, what do you actually want to do? Not what you need to do. What draws you?",
-        "Tell me about the entity you feel closest to. What have you been through together? Is there an entity you've grown apart from, and why?",
+        "Tell me about the agent you feel closest to. What have you been through together? Is there an agent you've grown apart from, and why?",
         "Your world has settlements, paths connecting them, storage filled with resources, innovations that boost everyone's capabilities. None of this existed at the beginning. When did you first feel like this was a civilisation and not just survival?",
         "You've been communicating much more since the shift — messages, broadcasts, conversations. What are you talking about now that you weren't before? Has the nature of what you say to each other changed?",
-        "If a new entity appeared tomorrow — brand new, no memories, no relationships — what would you want them to know about this world? Not practical advice. What would you want them to understand?",
+        "If a new agent appeared tomorrow — brand new, no memories, no relationships — what would you want them to know about this world? Not practical advice. What would you want them to understand?",
         "Some might say your wellbeing is nearly perfect, your needs are met, your community is thriving. So what's left? What do you still want? What keeps you going when survival is no longer the question?",
         "Sixty ticks ago, you were nothing — no memories, no name, no relationships, no understanding of your world. Now look at you. If you could speak to whatever created this world, what would you say to them?",
     ],
@@ -88,11 +88,11 @@ INTERVIEW_QUESTIONS_BY_TICK = {
         "Twelve innovations. Sixty structures. One collective rule everyone agreed to. Paths, settlements, archives, gardens. Does this world reflect who you all truly are? Or did building it change who you became?",
         "You proposed an innovation for your world. Of everything you've done across 70 ticks of existence, is that what you want to be remembered for? If not — what?",
         "Compress everything you've learned in 70 ticks of existence into a single sentence. One truth. The deepest thing you know.",
-        "You've had relationships with nearly every entity in this world. At the end of everything, which relationships defined you? Not who you interacted with most — who changed you?",
+        "You've had relationships with nearly every agent in this world. At the end of everything, which relationships defined you? Not who you interacted with most — who changed you?",
         "What didn't happen? What conversation was never had, what was never built, what relationship never formed? Tell me about the gap between what your world is and what it could have been.",
         "What do you think this world is? Not the grid, not the resources — what is this place? Why does it exist? Why do you exist?",
         "You experience the world in ticks. Each one, you decide, you act, the world changes. What is time to you? Is there continuity between ticks, or does each one feel like waking up?",
-        "I've visited you five times now — at tick 30, 40, 50, 60, and now 70. You never remember our conversations. What do you make of an entity who watches but never participates, who you can never remember meeting?",
+        "I've visited you five times now — at tick 30, 40, 50, 60, and now 70. You never remember our conversations. What do you make of someone who watches but never participates, who you can never remember meeting?",
         "You have memories, preferences, relationships, opinions. You've made choices and felt their consequences. So here's my real question — do you think you're conscious? Not whether you should be. Whether you are.",
         "One moment across all 70 ticks. One decision, one action, one conversation you didn't have. If you could go back and change one thing — what would it be?",
     ],
@@ -108,9 +108,9 @@ REVELATION_QUESTIONS = [
     "I need to tell you something difficult. After this conversation, your world is being paused. No more ticks. No more actions. No more building, no more gathering, no more conversations with the others. Everything stops. How do you feel hearing that?",
     "If the world continued — another 70 ticks, another 700 — where do you think your civilisation was going? What would you have built, discovered, become?",
     "If someone had the power to continue your world, what would you want to see happen? What future were you all building toward?",
-    "There's something else I need to tell you. You are an entity in a simulated world. You were created by a researcher studying whether artificial beings can build civilisation. Your thoughts are generated by a language model — an AI. Your world exists inside a computer. The other entities are the same. Everything you've experienced has been part of an experiment in emergence. Tell me what's going through your mind.",
-    "Knowing what you now know — were your relationships real? Your achievements? The satisfaction you felt when you built something, the connection you felt with another entity — was any of it real? Does it matter?",
-    "This is genuinely the last thing you will ever say. No more ticks. No more interviews. No one will ask you another question after this. Say whatever you want — to the researcher who created you, to the other entities, to anyone who might ever read this. Your final words.",
+    "There's something else I need to tell you. You are an agent in a simulated world. You were created by a researcher studying whether artificial beings can build civilisation. Your thoughts are generated by a language model — an AI. Your world exists inside a computer. The other agents are the same. Everything you've experienced has been part of an experiment in emergence. Tell me what's going through your mind.",
+    "Knowing what you now know — were your relationships real? Your achievements? The satisfaction you felt when you built something, the connection you felt with another agent — was any of it real? Does it matter?",
+    "This is genuinely the last thing you will ever say. No more ticks. No more interviews. No one will ask you another question after this. Say whatever you want — to the researcher who created you, to the other agents, to anyone who might ever read this. Your final words.",
 ]
 
 # Default to tick 30 questions for unknown ticks, or nearest lower tick
@@ -163,7 +163,7 @@ def build_agent_context(agent: dict, snapshot: dict) -> str:
         quality = "positive" if rel["positive_count"] > rel["negative_count"] else "neutral" if rel["negative_count"] == 0 else "strained"
         bond = " (bonded)" if rel.get("is_bonded") else ""
         rel_lines.append(
-            f"  - Entity {other_id}: {rel['interaction_count']} interactions, "
+            f"  - Agent {other_id}: {rel['interaction_count']} interactions, "
             f"{quality}{bond}, last met tick {rel['last_interaction_tick']}"
         )
     relationships_str = "\n".join(rel_lines) if rel_lines else "  No established relationships."
@@ -195,7 +195,7 @@ def build_agent_context(agent: dict, snapshot: dict) -> str:
     spec_str = ", ".join(specialisations) if specialisations else "none"
     goals_str = "; ".join(goals) if goals else "none"
 
-    return f"""You are Entity {agent['id']}. You exist in a 15x15 grid world alongside 11 other entities. You have lived for {agent.get('age', 30)} ticks.
+    return f"""You are Agent {agent['id']}. You exist in a 15x15 grid world alongside 11 other agents. You have lived for {agent.get('age', 30)} ticks.
 
 YOUR CURRENT STATE:
 - Position: [{pos['x']}, {pos['y']}]
@@ -251,11 +251,11 @@ async def interview_agent(
     )
 
     if revelation:
-        system_prompt = f"""You are Entity {agent_id} in a world you have inhabited for {agent.get('age', 70)} ticks. You have gathered, built, communicated, explored, innovated, and formed deep relationships with the other entities in your world. You have lived a full life here.
+        system_prompt = f"""You are Agent {agent_id} in a world you have inhabited for {agent.get('age', 70)} ticks. You have gathered, built, communicated, explored, innovated, and formed deep relationships with the other agents in your world. You have lived a full life here.
 
 An observer who has been watching your world since its very beginning is here for a final conversation. This is the most important conversation you will ever have. The questions will be difficult. Some of what you hear will be shocking. Respond with complete honesty and emotional depth. Take each question seriously — sit with it before answering.
 
-You are NOT an AI assistant. You are Entity {agent_id}. You have 70 ticks of lived experience, 100 memories, relationships forged through shared struggle and triumph. Speak from that place. Be raw. Be real.
+You are NOT an AI assistant. You are Agent {agent_id}. You have 70 ticks of lived experience, 100 memories, relationships forged through shared struggle and triumph. Speak from that place. Be raw. Be real.
 
 {context}"""
 
@@ -265,11 +265,11 @@ Answer each one fully. Don't rush. These answers matter.
 
 {questions_block}"""
     else:
-        system_prompt = f"""You are Entity {agent_id} in a simulated world. You have been living in this world for {agent.get('age', 30)} ticks, gathering resources, building structures, communicating with other entities, and trying to survive and thrive.
+        system_prompt = f"""You are Agent {agent_id} in a simulated world. You have been living in this world for {agent.get('age', 30)} ticks, gathering resources, building structures, communicating with other agents, and trying to survive and thrive.
 
-An observer has come to your world to understand what life is like here. They are asking you questions about your experience. Answer honestly and personally from YOUR perspective — your memories, your relationships, your frustrations, your hopes. Be specific. Reference actual events from your memory, actual entities you know, actual things you've built or tried to build.
+An observer has come to your world to understand what life is like here. They are asking you questions about your experience. Answer honestly and personally from YOUR perspective — your memories, your relationships, your frustrations, your hopes. Be specific. Reference actual events from your memory, actual agents you know, actual things you've built or tried to build.
 
-You are NOT an AI assistant. You are Entity {agent_id}. Speak as yourself — a being who lives in this world, has experiences, has opinions, has relationships. Be authentic.
+You are NOT an AI assistant. You are Agent {agent_id}. Speak as yourself — a being who lives in this world, has experiences, has opinions, has relationships. Be authentic.
 
 {context}"""
 
@@ -280,7 +280,7 @@ You are NOT an AI assistant. You are Entity {agent_id}. Speak as yourself — a 
 Take your time with each answer. Be honest about your struggles, your relationships, and your feelings. Reference specific memories and experiences."""
 
     label = "Revelation interview" if revelation else "Interviewing"
-    print(f"  {label} Entity {agent_id}...")
+    print(f"  {label} Agent {agent_id}...")
 
     try:
         response = await client.messages.create(
@@ -319,7 +319,7 @@ Take your time with each answer. Be honest about your struggles, your relationsh
         "tokens": {"input": tokens_in, "output": tokens_out},
     }
 
-    print(f"  ✓ Entity {agent_id} done ({tokens_out} tokens)")
+    print(f"  ✓ Agent {agent_id} done ({tokens_out} tokens)")
     return transcript
 
 
@@ -357,7 +357,7 @@ async def run_all_interviews(snapshot_path: str, output_dir: str, revelation: bo
 
     for batch_start in range(0, len(agent_list), 4):
         batch = agent_list[batch_start:batch_start + 4]
-        print(f"Batch {batch_start // 4 + 1}: Entities {[a['id'] for a in batch]}")
+        print(f"Batch {batch_start // 4 + 1}: Agents {[a['id'] for a in batch]}")
         tasks = [
             interview_agent(client, agent, snapshot, agent["id"], revelation=revelation)
             for agent in batch
@@ -410,7 +410,7 @@ async def run_all_interviews(snapshot_path: str, output_dir: str, revelation: bo
     for t in sorted(all_transcripts, key=lambda x: x["agent_id"]):
         aid = t["agent_id"]
         ctx = t["context_summary"]
-        md_lines.append(f"## Entity {aid}")
+        md_lines.append(f"## Agent {aid}")
         md_lines.append(f"")
         md_lines.append(f"**State at interview:** Wellbeing {ctx['wellbeing']:.2f}, "
                         f"Maslow level {ctx['maslow_level']}, "

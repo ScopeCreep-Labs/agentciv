@@ -303,28 +303,28 @@ UNREADABLE = [
         call("move", direction="sideways"), "no direction called 'sideways'", id="no such direction"
     ),
     pytest.param(
-        call("move", direction="north", toward_entity_id=1), "move needs one of", id="move two ways"
+        call("move", direction="north", toward_agent_id=1), "move needs one of", id="move two ways"
     ),
     pytest.param(
-        call("move", toward_entity_id=99), "There is no Entity 99", id="nobody to move toward"
+        call("move", toward_agent_id=99), "There is no Agent 99", id="nobody to move toward"
     ),
     pytest.param(call("give", resource="water"), "give needs", id="give without a recipient"),
     pytest.param(call("communicate"), "communicate needs a message", id="talk without words"),
     pytest.param(call("set_goal", goal="   "), "set_goal needs", id="goal without words"),
     pytest.param(call("accept_rule", rule_id="two"), "rule number", id="rule that is not a number"),
     pytest.param(
-        call("move", toward_entity_id=True),
+        call("move", toward_agent_id=True),
         "id as a number",
-        id="an entity id that is true or false",
+        id="an agent id that is true or false",
     ),
-    pytest.param(call("move", toward_entity_id="1"), "id as a number", id="an entity id in words"),
+    pytest.param(call("move", toward_agent_id="1"), "id as a number", id="an agent id in words"),
     pytest.param(
-        call("communicate", message="Where is water?", to_entity_id="2"),
+        call("communicate", message="Where is water?", to_agent_id="2"),
         "id as a number",
         id="a recipient id in words",
     ),
     pytest.param(
-        call("communicate", message="Where is water?", to_entity_id=2.0),
+        call("communicate", message="Where is water?", to_agent_id=2.0),
         "id as a number",
         id="a recipient id that is not whole",
     ),
@@ -371,9 +371,9 @@ def test_an_unknown_structure_is_reported_with_what_can_be_built():
     )
 
 
-def test_move_toward_an_entity_or_a_tile_takes_one_step():
+def test_move_toward_an_agent_or_a_tile_takes_one_step():
     loop, _, bus, world, world_state, agent = _world(
-        [Decision("", [call("move", toward_entity_id=1)])]
+        [Decision("", [call("move", toward_agent_id=1)])]
     )
     world_state.agents[1].position = Position(7, 6)
 
@@ -564,13 +564,13 @@ EVERY_TOOL = [
         id="marker with a message",
     ),
     pytest.param(
-        call("give", resource="water", to_entity_id=3),
+        call("give", resource="water", to_agent_id=3),
         "GIVE",
         {"resource_type": "water", "target_agent_id": 3},
         id="give",
     ),
     pytest.param(
-        call("communicate", message="Hello", to_entity_id=2),
+        call("communicate", message="Hello", to_agent_id=2),
         "COMMUNICATE",
         {"message": "Hello", "target_agent_id": 2},
         id="talk to one",

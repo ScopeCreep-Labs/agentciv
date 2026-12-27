@@ -435,9 +435,9 @@ def decay_structures(
 _EFFECT_DESCRIPTIONS: dict[str, str] = {
     "boost_gathering": "increases gathering yield nearby",
     "boost_regeneration": "resources regenerate faster on this tile",
-    "reduce_need_depletion": "needs deplete slower for entities here",
-    "boost_wellbeing": "boosts wellbeing for entities here",
-    "extend_perception": "extends perception range for entities here",
+    "reduce_need_depletion": "needs deplete slower for agents here",
+    "boost_wellbeing": "boosts wellbeing for agents here",
+    "extend_perception": "extends perception range for agents here",
 }
 
 
@@ -449,7 +449,7 @@ def describe_structures(tile: Tile) -> list[str]:
             continue
         # Use custom name if it's an innovation
         name = s.custom_name if s.custom_name else s.structure_type.value
-        desc = f"{name} (health {s.health:.0%}, built by Entity {s.builder_id})"
+        desc = f"{name} (health {s.health:.0%}, built by Agent {s.builder_id})"
         if s.structure_type == StructureType.MARKER and s.message:
             desc += f' — message: "{s.message}"'
         if s.structure_type == StructureType.STORAGE:
