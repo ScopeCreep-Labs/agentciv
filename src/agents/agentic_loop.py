@@ -53,6 +53,16 @@ from src.engine.structures import (
 )
 from src.agents.llm import LLMClient, LLMPool, is_fallback_reply, reason_from, words_whole
 from src.agents.tool_calls import actions_from_calls, describe_calls, tool_definitions
+from src.agents.world_rules import (
+    ACTIONS_TITLE,
+    MEMORY_TITLE,
+    RESPONSE_TITLE,
+    SOURCES,
+    action_rules,
+    recipe_line,
+    settlement_lines,
+    world_response,
+)
 from src.agents.memory import MemoryStore
 from src.agents.reflection import describe_own_words, keep_words, normalise_words
 from src.agents.perception import visible_tiles, visible_resources, visible_agents
@@ -709,14 +719,11 @@ class AgenticLoop:
         activity_str = describe_activity_progress(agent, self.config)
 
         # Settlement status
-        settlement_str = ""
-        if context.get("in_settlement"):
-            nearby_count = context.get("nearby_structure_count", 0)
-            settlement_str = f"\nSETTLEMENT: You are in a settled area ({nearby_count} structures nearby). Benefits: slower need drain, wellbeing bonus. More structures = stronger settlement."
-        elif context.get("nearby_structure_count", 0) >= 2:
-            nearby_count = context["nearby_structure_count"]
-            needed = self.config.settlement_structure_threshold
-            settlement_str = f"\nNEARBY STRUCTURES: {nearby_count} structures within range ({needed} needed for settlement bonuses). Building more here would create a settlement."
+        settlement_str = settlement_lines(
+            self.config,
+            in_settlement=bool(context.get("in_settlement")),
+            nearby=context.get("nearby_structure_count", 0),
+        )
 
         # Situation: initial events on step 0, then observations
         if step == 0:
@@ -742,14 +749,24 @@ class AgenticLoop:
             agent, self.config, self.world_state, told=context.get("told")
         )
 
-        # Build dynamic innovation recipe lines for the BUILD section
-        innovation_build_lines = ""
+        # The lines of the BUILD list for the recipes the agent knows
+        innovation_build_lines: list[str] = []
         if self.world_state and self.world_state.discovered_recipes:
             for recipe in self.world_state.discovered_recipes:
                 if recipe.output_name in agent.known_recipes:
-                    build_name = recipe.output_name.lower().replace(" ", "_")
-                    reqs = " + ".join(recipe.inputs)
-                    innovation_build_lines += f"\n  * {recipe.output_name} ({reqs}) — {recipe.output_description} [command: BUILD {build_name}]"
+                    innovation_build_lines.append(
+                        recipe_line(
+                            self.config,
+                            recipe.output_name,
+                            recipe.inputs,
+                            recipe.output_description,
+                        )
+                    )
+
+        # The given rules, with this world's numbers in them; the recipes the
+        # agent knows follow the four kinds of structure under BUILD
+        actions_str = "\n".join(action_rules(self.config, tools, innovation_build_lines))
+        response_str = "\n".join(world_response(self.config))
 
         # How to answer depends on whether the actions are offered as tools
         question = (
@@ -767,6 +784,13 @@ class AgenticLoop:
                 "Say first, in your own words, what you have noticed about how you have been "
                 "living, what has come of it, and what you intend. Then: " + question
             )
+
+        actions_title, memory_title, response_title, sources = (
+            ACTIONS_TITLE,
+            MEMORY_TITLE,
+            RESPONSE_TITLE,
+            SOURCES,
+        )
 
         prompt = f"""You exist in a world alongside other agents like you. You were not given a name, a role, or instructions on how to behave. What you do is up to you.
 
@@ -792,7 +816,7 @@ WHAT YOU CAN PERCEIVE:
 YOUR RELATIONSHIPS WITH NEARBY AGENTS:
 {relationships_str}
 
-YOUR MEMORY:
+{memory_title}
 {context["memory_summary"]}
 {own_words_str}
 
@@ -803,33 +827,13 @@ YOUR PLAN: {plan_str}{settlement_str}
 
 CURRENT SITUATION: {situation_str}{prev_observations}
 
-HOW THE WORLD WORKS:
-- GATHER resources from the tile you're standing on (e.g. "gather water"). You can ONLY gather from your current tile — if the resource is nearby, MOVE there first. Adds to your inventory.
-- CONSUME resources from inventory to restore needs (e.g. "consume food").
-- BUILD structures if you have the required resources in your inventory:
-  * Shelter (water + material) — reduces how fast your capabilities degrade when needs are low.
-  * Storage (food + material) — stores resources on this tile for anyone to access later.
-  * Marker (material) — leaves a persistent message that others can read.
-  * Path (material + material) — makes this tile easier and faster to cross.{innovation_build_lines}
-- REPAIR — spend 1 material from your inventory to repair the most damaged structure on your tile. Keeps infrastructure alive.
-- GIVE resource to Agent N — transfer a resource from your inventory to a nearby agent (e.g. "give water to Agent 5"). You must be within communication range.
-- COMMUNICATE "message" or COMMUNICATE "message" to Agent N — talk to nearby agents. Agents you interact with often develop stronger bonds, which provide greater social wellbeing.
-- MOVE north/south/east/west (or diagonals), or MOVE toward Agent N, or MOVE to [x, y].
-- SET_GOAL and UPDATE_PLAN to organise your thinking.
-- REFLECT "what you have noticed or concluded": keep it in your own words for your future self. It does not use your action.
-- COMPOSE structure1 + structure2: Combine two structures on your tile — the combination creates something new with unique properties.
-- PROPOSE_INNOVATION "description": Describe a new type of structure you want to invent. If feasible, it becomes a recipe everyone can learn.
-- PROPOSE_RULE "text": Propose a collective agreement for all agents. Others can ACCEPT_RULE #id or IGNORE_RULE #id. When enough agents accept, the rule becomes an established norm.
-- STORE resources in a storage structure, READ_MARKER to read messages left by others.
-- WAIT if you want to stay put, DONE to end your turn.
+{actions_title}
+{actions_str}
 
-THINGS YOU'VE NOTICED ABOUT THIS WORLD:
-- Building structures in the same area creates compounding benefits — the land becomes more productive. Resources regenerate faster near structures.
-- Multiple shelters on a tile compound their protective effect. Multiple paths compound their speed.
-- Areas dense with structures feel different — needs deplete slower, wellbeing rises. This is what a settlement feels like.
-- When collective rules become established (enough agents accept them), everyone benefits — needs deplete slower across the whole world. Governance has tangible survival value.
-- Agents who have done something many times become masters at it. When a master communicates with others, some of that expertise transfers.
-- Structures decay over time. Without repair, everything returns to nothing. Maintaining what exists is as important as building new things.
+{response_title}
+{response_str}
+
+{sources}
 
 IMPORTANT: You learn by DOING, not just thinking. Take a physical action every step — gather, move, build, communicate, explore. If unsure, gather resources or move toward another agent. Reflection is valuable, but act on your reflections.
 
@@ -1005,13 +1009,24 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             return actions
 
         # --- compose ---
+        # Each target is a kind or a structure's own name, read whole as the
+        # world knows it, with spaces or without: a name with an apostrophe
+        # or a hyphen is one name. A name the world does not know is read as
+        # it was before, and the agent is told there is none such on the tile
+        names = ["shelter", "storage", "marker", "path"]
+        for recipe in world_state.discovered_recipes:
+            names.append(recipe.output_name.lower())
+        known = sorted(set(names) | {name.replace(" ", "_") for name in names}, key=len, reverse=True)
+        by_length = "|".join(re.escape(name) for name in known)
         compose_match = re.search(
-            r'compose\s+(\w+)\s*\+\s*(\w+)',
+            rf"compose\s+({by_length})\s*\+\s*({by_length})",
             text,
             re.IGNORECASE,
         )
+        if compose_match is None:
+            compose_match = re.search(r"compose\s+(\w+)\s*\+\s*(\w+)", text, re.IGNORECASE)
         if compose_match:
-            targets = [compose_match.group(1).lower(), compose_match.group(2).lower()]
+            targets = [name.lower().replace(" ", "_") for name in compose_match.group(1, 2)]
             actions.append(Action(
                 type=ActionType.COMPOSE,
                 compose_targets=sorted(targets),
