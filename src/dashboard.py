@@ -324,7 +324,8 @@ class Dashboard:
         console.print(Rule("[bold cyan]The Story of This Civilisation[/]", style="cyan"))
         console.print()
         for line in story.strip().split("\n"):
-            console.print(f"  {line}")
+            # Model text is prose: square brackets in it are not markup
+            console.print(f"  {line}", markup=False, highlight=False)
         console.print()
         console.print(Rule(style="cyan"))
         console.print(
@@ -339,7 +340,7 @@ class Dashboard:
         console.print(Rule(f"[bold]Agent {agent_id} — Interview[/]", style="blue"))
         console.print()
         for line in interview.strip().split("\n"):
-            console.print(f"  {line}")
+            console.print(f"  {line}", markup=False, highlight=False)
         console.print()
         console.print(Rule(style="blue"))
         console.print()

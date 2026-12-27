@@ -30,6 +30,11 @@ logger = logging.getLogger(__name__)
 # Fallback response when the LLM call fails — must be a valid action
 _FALLBACK_RESPONSE = "I will wait and observe."
 
+
+def is_fallback_reply(text: str) -> bool:
+    """Whether a reply is the placeholder call_llm returns when a call fails."""
+    return text == _FALLBACK_RESPONSE
+
 # Exponential backoff parameters
 _MAX_RETRIES = 3
 _INITIAL_BACKOFF_SECONDS = 1.0

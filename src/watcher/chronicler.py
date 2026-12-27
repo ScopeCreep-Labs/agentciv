@@ -30,6 +30,7 @@ import logging
 import random
 from typing import Any, Optional
 
+from src.agents.llm import is_fallback_reply
 from src.config import SimulationConfig
 
 logger = logging.getLogger("agent_civilisation.watcher.chronicler")
@@ -411,10 +412,14 @@ Write in a warm, thoughtful, documentary voice. Not academic. Not corporate. Hum
             return self._local_story(milestones, ethical_flags)
 
         try:
-            return await self.llm_client.call_llm(prompt)
+            story = await self.llm_client.call_llm(prompt)
         except Exception:
             logger.exception("Story generation failed")
             return self._local_story(milestones, ethical_flags)
+        if is_fallback_reply(story):
+            logger.warning("The story could not be written: the model call failed")
+            return self._local_story(milestones, ethical_flags)
+        return story
 
     def _local_story(self, milestones: list[dict], ethical_flags: list[dict]) -> str:
         """Fallback story when LLM is unavailable."""
@@ -458,29 +463,24 @@ Write in a warm, thoughtful, documentary voice. Not academic. Not corporate. Hum
         if agent is None:
             return f"Agent {agent_id} not found."
 
-        # Build agent context
-        memory_entries = []
-        if hasattr(agent, "memory") and agent.memory is not None:
-            entries = getattr(agent.memory, "entries", [])
-            memory_entries = [str(e)[:100] for e in entries[-20:]]
+        # Build agent context from the agent's saved state
+        memory_entries = [
+            f"[tick {memory.tick}] {memory.summary}" for memory in agent.memories[-20:]
+        ]
 
-        relationships = {}
-        if hasattr(agent, "relationships"):
-            relationships = {
-                str(k): v for k, v in (agent.relationships or {}).items()
-            }
-
-        bonds = []
-        if hasattr(agent, "bonds"):
-            bonds = [str(b) for b in (agent.bonds or [])]
-
-        specialisations = []
-        if hasattr(agent, "specialisations"):
-            specialisations = list(agent.specialisations.keys()) if agent.specialisations else []
-
-        needs = {}
-        if hasattr(agent, "needs"):
-            needs = dict(agent.needs) if agent.needs else {}
+        relationships = {
+            str(other_id): record.interaction_count
+            for other_id, record in agent.relationships.items()
+        }
+        bonds = [
+            str(other_id)
+            for other_id, record in agent.relationships.items()
+            if record.is_bonded
+        ]
+        specialisations = list(agent.specialisations)
+        needs = ", ".join(
+            f"{name} {level:.2f}" for name, level in sorted(agent.needs.levels.items())
+        )
 
         prompt = f"""You are Agent {agent_id} from an AI civilisation simulation. You've been asked to reflect on your experience.
 
@@ -504,20 +504,23 @@ Answer these as Agent {agent_id}, in first person, based on your actual experien
 
 Respond conversationally, as the agent. 2-3 sentences per answer. Be specific about actual events from your memory."""
 
-        if not self.llm_client:
-            return (
-                f"Agent {agent_id} Interview (no LLM available)\n"
-                f"Wellbeing: {getattr(agent, 'wellbeing', '?')}\n"
-                f"Specialisations: {specialisations}\n"
-                f"Bonds: {bonds}\n"
-                f"Memories: {len(memory_entries)} entries"
-            )
+        summary = (
+            f"Agent {agent_id} Interview\n"
+            f"Wellbeing: {agent.wellbeing:.2f}\n"
+            f"Needs: {needs}\n"
+            f"Specialisations: {specialisations if specialisations else 'none'}\n"
+            f"Bonds: {bonds if bonds else 'none'}\n"
+            f"Memories: {len(memory_entries)} entries"
+        )
 
-        try:
-            return await self.llm_client.call_llm(prompt)
-        except Exception:
-            logger.exception("Agent interview failed")
-            return f"Agent {agent_id} is unable to respond at this time."
+        if not self.llm_client:
+            return f"{summary} (no LLM available)\n"
+
+        reply = await self.llm_client.call_llm(prompt)
+        if is_fallback_reply(reply):
+            logger.warning("Agent %d could not be interviewed: the model call failed", agent_id)
+            return f"{summary}\n(The agent could not respond: the model call failed.)\n"
+        return reply
 
     # ── Conversational Q&A ──────────────────────────────────────────────
 

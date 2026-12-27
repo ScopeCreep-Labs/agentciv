@@ -28,6 +28,10 @@ import sys
 import tempfile
 import textwrap
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.config import SimulationConfig
 
 # Ensure the project root is on sys.path so `src.*` imports resolve.
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -301,6 +305,22 @@ def cmd_configs(args: argparse.Namespace) -> None:
     print()
 
 
+def _load_run_config(args: argparse.Namespace, state_path: Path) -> SimulationConfig:
+    """The config of the run that saved a state.
+
+    --config if given, else config.yaml beside the state directory, else defaults.
+    """
+    from src.config import SimulationConfig
+
+    if args.config:
+        return SimulationConfig.from_yaml(args.config)
+    config = SimulationConfig.default()
+    beside_state = state_path.parent / "config.yaml"
+    if beside_state.exists():
+        config = SimulationConfig.from_yaml(beside_state)
+    return config
+
+
 def cmd_interview(args: argparse.Namespace) -> None:
     """Interview an agent about their experience in the civilisation."""
     import asyncio
@@ -320,25 +340,19 @@ def cmd_interview(args: argparse.Namespace) -> None:
     print(f"  Loading world state from {state_path}...")
 
     try:
-        from src.world.generate import WorldState
-        from src.types import WorldState as WS
-        from src.persistence import load_state
-        from src.config import SimulationConfig
+        from src.engine.persistence import load_state
         from src.watcher.chronicler import Chronicler
         from src.watcher.chronicle import Chronicle
-        from src.llm_client import LLMClient
+        from src.agents.llm import make_llm_client
 
-        config = SimulationConfig.default()
-        config_path = Path(state_path).parent / "config.yaml"
-        if config_path.exists():
-            config = SimulationConfig.from_yaml(config_path)
+        config = _load_run_config(args, Path(state_path))
 
         world_state = load_state(state_path)
         chronicle_path = Path(config.log_path) / "chronicle.jsonl"
         chronicle = Chronicle(str(chronicle_path))
         chronicle.load()
 
-        llm_client = LLMClient(config) if not args.no_llm else None
+        llm_client = make_llm_client(config) if not args.no_llm else None
         chronicler = Chronicler(config, llm_client)
 
         async def _run_interview():
@@ -378,19 +392,18 @@ def cmd_story(args: argparse.Namespace) -> None:
     print(f"  Loading civilisation from {state_path}...")
 
     try:
-        from src.persistence import load_state
-        from src.config import SimulationConfig
+        from src.engine.persistence import load_state
         from src.watcher.chronicler import Chronicler
         from src.watcher.chronicle import Chronicle
-        from src.llm_client import LLMClient
+        from src.agents.llm import make_llm_client
 
-        config = SimulationConfig.default()
+        config = _load_run_config(args, Path(state_path))
         world_state = load_state(state_path)
         chronicle_path = Path(config.log_path) / "chronicle.jsonl"
         chronicle = Chronicle(str(chronicle_path))
         chronicle.load()
 
-        llm_client = LLMClient(config) if not args.no_llm else None
+        llm_client = make_llm_client(config) if not args.no_llm else None
         chronicler = Chronicler(config, llm_client)
 
         async def _run_story():
@@ -398,15 +411,15 @@ def cmd_story(args: argparse.Namespace) -> None:
 
         story = asyncio.run(_run_story())
 
-        try:
-            from src.dashboard import Dashboard
-            d = Dashboard()
-            d.print_story(story)
-        except ImportError:
-            print()
-            for line in story.strip().split("\n"):
-                print(f"  {line}")
-            print()
+        print()
+        for line in story.strip().split("\n"):
+            print(f"  {line}")
+        print()
+        # A fresh Dashboard knows nothing of this run, so count from its chronicle
+        commentary = len(chronicle.get_reports(type_filter="chronicler"))
+        milestones = len(chronicle.get_milestones())
+        print(f"  Chronicler made {commentary} observations. {milestones} milestones reached.")
+        print()
 
     except Exception as e:
         _error(f"Story generation failed: {e}")
@@ -843,6 +856,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     interview_parser.add_argument("agent_id", type=int, help="Agent ID to interview")
     interview_parser.add_argument("--state", help="Path to saved simulation state directory")
+    interview_parser.add_argument(
+        "--config", "-c",
+        help="Config file of the run that saved the state "
+             "(default: config.yaml beside the state directory, else the default config)",
+    )
     interview_parser.add_argument("--no-llm", action="store_true", help="Skip LLM (show raw data only)")
 
     # ── story ──
@@ -850,6 +868,11 @@ def build_parser() -> argparse.ArgumentParser:
         "story", help="Tell the complete story of a completed civilisation",
     )
     story_parser.add_argument("--state", help="Path to saved simulation state directory")
+    story_parser.add_argument(
+        "--config", "-c",
+        help="Config file of the run that saved the state "
+             "(default: config.yaml beside the state directory, else the default config)",
+    )
     story_parser.add_argument("--no-llm", action="store_true", help="Skip LLM (show milestone summary only)")
 
     # ── configs ──
