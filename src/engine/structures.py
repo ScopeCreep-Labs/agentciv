@@ -441,15 +441,21 @@ _EFFECT_DESCRIPTIONS: dict[str, str] = {
 }
 
 
-def describe_structures(tile: Tile) -> list[str]:
-    """Return human-readable descriptions of structures on a tile."""
+def describe_structures(tile: Tile, viewer: int | None = None) -> list[str]:
+    """Return human-readable descriptions of structures on a tile.
+
+    To the agent who built a structure (``viewer``) it is "built by you"; to
+    everyone else, "built by Agent N".
+    """
     descriptions: list[str] = []
     for s in tile.structures:
         if s.health <= 0:
             continue
         # Use custom name if it's an innovation
         name = s.custom_name if s.custom_name else s.structure_type.value
-        desc = f"{name} (health {s.health:.0%}, built by Agent {s.builder_id})"
+        own = viewer is not None and s.builder_id == viewer
+        builder = "you" if own else f"Agent {s.builder_id}"
+        desc = f"{name} (health {s.health:.0%}, built by {builder})"
         if s.structure_type == StructureType.MARKER and s.message:
             desc += f' — message: "{s.message}"'
         if s.structure_type == StructureType.STORAGE:

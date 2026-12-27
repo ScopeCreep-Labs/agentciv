@@ -259,6 +259,8 @@ def _give(call, arguments, agent, world_state):
     target = _integer(arguments, "to_agent_id")
     if target is None:
         return _problem("give needs a resource and the id of the agent to give it to.")
+    if target == agent.id:
+        return _problem("That is you. You cannot give something to yourself.")
     return Action(type=ActionType.GIVE, resource_type=resource, target_agent_id=target)
 
 
@@ -299,6 +301,10 @@ def _move(call, arguments, agent, world_state):
         other = world_state.agents.get(other_id)
         if other is None:
             return _problem(f"There is no Agent {other_id}.")
+        if other is agent:
+            return _problem(
+                "That is you: you are already on your own tile, so there is nowhere to move."
+            )
         step = (
             _sign(other.position.x - agent.position.x),
             _sign(other.position.y - agent.position.y),

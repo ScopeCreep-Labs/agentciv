@@ -1200,7 +1200,11 @@ class TickEngine:
         for builder_id, message in markers:
             memory_store.add(MemoryEntry(
                 tick=tick,
-                summary=f"Read marker from Agent {builder_id}: {message}",
+                summary=(
+                    f"Read your own marker: {message}"
+                    if builder_id == agent.id
+                    else f"Read marker from Agent {builder_id}: {message}"
+                ),
                 importance=0.7,
             ))
 

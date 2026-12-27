@@ -195,7 +195,7 @@ def _build_conversation_prompt(
         f"{k}: {v:.2f}" for k, v in speaker.needs.levels.items()
     )
 
-    return f"""You are an agent in a world. Your current state:
+    return f"""You are Agent {speaker.id} in a world. Your current state:
 - Position: [{speaker.position.x}, {speaker.position.y}]
 - Needs: [{needs_str}]
 - Wellbeing: {speaker.wellbeing:.2f}

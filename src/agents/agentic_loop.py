@@ -490,7 +490,7 @@ class AgenticLoop:
         # Format structures on visible tiles
         structures_desc: list[str] = []
         for tile in vis_tiles:
-            tile_structs = describe_structures(tile)
+            tile_structs = describe_structures(tile, agent.id)
             for desc in tile_structs:
                 structures_desc.append(f"[{tile.position.x}, {tile.position.y}]: {desc}")
 
@@ -683,6 +683,7 @@ class AgenticLoop:
 Think out loud — express your inner thoughts naturally, as if talking to yourself. What do you notice? What do you want? What worries you? What interests you? Be specific and personal.
 
 YOUR STATE:
+- You are Agent {agent.id}. Others know you by this number, and it stands on everything you build.
 - Position: [{agent.position.x}, {agent.position.y}]
 - Needs: [{needs_str}] (these are your survival resources — when they drop low, your capabilities degrade. Gather resources from nearby tiles, then consume them from your inventory to restore needs.)
 - Capabilities: perception range {caps.perception_range:.1f}, movement speed {caps.movement_speed:.1f}
@@ -1573,7 +1574,11 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         for builder_id, message in markers:
             memory_store.add(MemoryEntry(
                 tick=world_state.tick,
-                summary=f"Read marker from Agent {builder_id}: {message}",
+                summary=(
+                    f"Read your own marker: {message}"
+                    if builder_id == agent.id
+                    else f"Read marker from Agent {builder_id}: {message}"
+                ),
                 importance=0.7,
             ))
 
@@ -1601,6 +1606,8 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
             return f"Agent {target_id} doesn't exist."
 
         target = world_state.agents[target_id]
+        if target is agent:
+            return "That is you. You cannot give something to yourself."
 
         # Must be within communication range
         comm_range = self.config.agent_communication_range
@@ -2157,7 +2164,10 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                 markers = read_marker(tile)
                 if markers:
                     for builder_id, message in markers[:3]:
-                        parts.append(f'Marker from Agent {builder_id}: "{message}"')
+                        if builder_id == agent.id:
+                            parts.append(f'Your own marker: "{message}"')
+                        else:
+                            parts.append(f'Marker from Agent {builder_id}: "{message}"')
                 else:
                     parts.append("No readable markers here.")
             else:
@@ -2248,7 +2258,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         # Describe visible structures
         tile = world.get_tile(agent.position.x, agent.position.y)
         if tile and tile.structures:
-            struct_descs = describe_structures(tile)
+            struct_descs = describe_structures(tile, agent.id)
             if struct_descs:
                 parts.append(f"Structures here: {'; '.join(struct_descs[:3])}.")
 

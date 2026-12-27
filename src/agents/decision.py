@@ -313,6 +313,7 @@ def build_prompt(
 Think out loud — express your inner thoughts naturally, as if talking to yourself. What do you notice? What do you want? What worries you? What interests you? Be specific and personal.
 
 YOUR STATE:
+- You are Agent {agent.id}. Others know you by this number, and it stands on everything you build.
 - Position: [{agent.position.x}, {agent.position.y}]
 - Needs: [{needs_str}] (these are your survival resources — when they drop low, your capabilities degrade. Gather resources from nearby tiles, then consume them from your inventory to restore needs.)
 - Social Wellbeing: {agent.wellbeing:.2f} (this reflects your social fulfilment — it increases when you interact with or stay near other agents, and decays when you are alone)
