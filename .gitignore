@@ -17,8 +17,8 @@ data/*
 !data/exports/
 !data/interviews/
 
-# Website (deployed separately, not part of open source project)
-src/frontend/
+# Viewer: its source is kept. node_modules/ and dist/ above leave out the rest
+*.tsbuildinfo
 
 # Node
 node_modules/
