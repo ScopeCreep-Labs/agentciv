@@ -27,6 +27,7 @@ from src.types import (
     BusEventType,
     Event,
     EventBus,
+    EventType,
     JudgeUnavailable,
     MemoryEntry,
     Message,
@@ -50,9 +51,10 @@ from src.engine.structures import (
     repair_structure,
     store_resource,
 )
-from src.agents.llm import LLMClient, LLMPool, is_fallback_reply, reason_from
+from src.agents.llm import LLMClient, LLMPool, is_fallback_reply, reason_from, words_whole
 from src.agents.tool_calls import actions_from_calls, describe_calls, tool_definitions
 from src.agents.memory import MemoryStore
+from src.agents.reflection import describe_own_words, keep_words, normalise_words
 from src.agents.perception import visible_tiles, visible_resources, visible_agents
 from src.agents.specialisation import (
     note_action,
@@ -89,10 +91,59 @@ _DIRECTION_MAP: dict[str, tuple[int, int]] = {
 
 # Actions that words can never ask for when tools are offered: only a call
 # may set a goal, replace a plan or end the turn
-_ONLY_A_CALL_MAY = (ActionType.SET_GOAL, ActionType.UPDATE_PLAN, ActionType.DONE)
+# Meta-actions, which with tools only a call may ask for
+_ONLY_A_CALL_MAY = (
+    ActionType.SET_GOAL,
+    ActionType.UPDATE_PLAN,
+    ActionType.REFLECT,
+    ActionType.DONE,
+)
+_META_ACTIONS = (ActionType.SET_GOAL, ActionType.UPDATE_PLAN, ActionType.REFLECT)
 
 # A line that is itself a command, e.g. "gather water", "**ACTION:** move
 # north" or 'COMMUNICATE "hello" to Agent 3'
+# A line that asks for a meta-action: a goal, a plan, a kept thought
+_META_LINE = re.compile(r"\W*(?:set_goal|update_plan|reflect)\b", re.IGNORECASE)
+# A kept thought as a model writes it in words, on a line that may carry a
+# bullet or bold marks: after reflect, within quotes, straight or curly, in
+# any case; or in bare words to the line's end, only after the word as the
+# prompt prints it, so that prose which begins "Reflect on this" is not read
+_REFLECT_PREFIX = r"^[ \t]*(?:[-*\u2022>]+[ \t]*)?reflect\b(?:\*\*)?[ \t]*:?[ \t]*"
+_REFLECT_QUOTED = re.compile(
+    _REFLECT_PREFIX
+    + r'([\"\u201c](?P<double>.*)[\"\u201d]'
+    + r"|[\'\u2018](?P<single>.*)[\'\u2019])[ \t]*$",
+    re.IGNORECASE,
+)
+_REFLECT_BARE = re.compile(_REFLECT_PREFIX.replace("reflect", "REFLECT") + r"(?P<bare>.+?)[ \t]*$")
+
+def _kept_thoughts(reply: str) -> list[str]:
+    """The words of each REFLECT line of a reply, as written.
+
+    Within the line's quotes, or bare to its end. A line with no words keeps
+    nothing. As the reply was written, before its curly quotes are read as
+    straight ones for the sake of commands.
+    """
+    thoughts: list[str] = []
+    for line in reply.splitlines():
+        quoted = _REFLECT_QUOTED.match(line)
+        if quoted is not None:
+            words = (
+                quoted.group("double")
+                if quoted.group("double") is not None
+                else quoted.group("single")
+            )
+        else:
+            bare = _REFLECT_BARE.match(line)
+            if bare is None:
+                continue
+            words = bare.group("bare")
+        words = words.strip()
+        if normalise_words(words):
+            thoughts.append(words)
+    return thoughts
+
+
 _CLOSING_ACTION_LINE = re.compile(
     r"\W*(?:action:?)?\W*(?:propose_rule|accept_rule|ignore_rule|compose|propose_innovation|"
     r"build|consume|store|repair|give|read_marker|read\s+marker|communicate|say|tell|ask|"
@@ -204,10 +255,13 @@ class AgenticLoop:
         # Build initial context from the agent's perception
         context = self._build_context(agent, triggering_events, world, world_state)
 
-        # Record detected events as memories
+        # Record detected events as memories (a look-back leaves no marker)
         memory_store = MemoryStore(agent.memories, agent.capabilities.memory_capacity)
         for ev in triggering_events:
             memory_store.record_event(ev)
+
+        # A turn the schedule asked for: the agent is asked to look back
+        looking_back = any(event.type == EventType.REFLECTION for event in triggering_events)
 
         # What the agent is told of its repetitive actions is decided once a
         # turn, and every step of the turn shows the same words
@@ -216,7 +270,9 @@ class AgenticLoop:
         for step in range(self.config.max_steps_per_agentic_turn):
             # 1. REASON: call LLM
             offered = tool_definitions() if llm.supports_tools else None
-            prompt = self._build_agentic_prompt(agent, context, step, tools=offered is not None)
+            prompt = self._build_agentic_prompt(
+                agent, context, step, tools=offered is not None, looking_back=looking_back
+            )
             notes: list[str] = []
             if offered is not None:
                 # The decision is read from the calls, never from the words
@@ -230,6 +286,11 @@ class AgenticLoop:
             # If the LLM is unreachable (fallback response), don't burn more steps
             if unreachable and step > 0:
                 break
+
+            # What the agent says when asked to look back is kept for it, whole;
+            # the engine's fallback words are not the agent's and are not kept
+            if step == 0 and looking_back and not unreachable:
+                keep_words(agent, tick, words_whole(response), "looking back")
 
             # Emit REASONING_STEP
             shown = response
@@ -260,7 +321,7 @@ class AgenticLoop:
                         if action.type not in _ONLY_A_CALL_MAY
                     ]
 
-            # Handle meta-actions inline (goal, plan) — these don't consume a step
+            # Handle meta-actions inline (goal, plan, kept thought) — they use no step
             physical_action: Action | None = None
 
             for action in parsed:
@@ -287,6 +348,9 @@ class AgenticLoop:
                     # Record plan change as memory
                     plan_ms = MemoryStore(agent.memories, agent.capabilities.memory_capacity)
                     plan_ms.record_plan_change(agent.plan, tick)
+
+                elif action.type == ActionType.REFLECT:
+                    self._apply_reflect(agent, action, tick)
 
                 elif action.type == ActionType.DONE:
                     # Agent explicitly ends its turn
@@ -502,8 +566,9 @@ class AgenticLoop:
             for desc in tile_structs:
                 structures_desc.append(f"[{tile.position.x}, {tile.position.y}]: {desc}")
 
-        # Format events
-        event_summaries = [e.summary() for e in triggering_events] if triggering_events else ["Routine moment."]
+        # Format events. A look-back is not printed as an event: the question asks it
+        spoken = [e for e in triggering_events if e.type != EventType.REFLECTION]
+        event_summaries = [e.summary() for e in spoken] if spoken else ["Routine moment."]
 
         # Memory summary — with context hints for relevance
         context_hints: list[str] = []
@@ -572,6 +637,8 @@ class AgenticLoop:
             "structures": structures_desc,
             "events": event_summaries,
             "memory_summary": memory_summary,
+            # What is in the agent's sight, for finding what it has said of it
+            "hints": context_hints,
             "rules": rules_desc,
             "recipes": recipes_desc,
             "in_settlement": in_settlement,
@@ -589,6 +656,7 @@ class AgenticLoop:
         context: dict[str, Any],
         step: int,
         tools: bool = False,
+        looking_back: bool = False,
     ) -> str:
         """Build the LLM prompt for a single reasoning step.
 
@@ -666,6 +734,9 @@ class AgenticLoop:
             obs_lines = [f"  Step {i}: {obs}" for i, obs in enumerate(context["observations"])]
             prev_observations = f"\nPrevious observations this turn:\n" + "\n".join(obs_lines)
 
+        # The agent's own words, when it has kept any
+        own_words_str = "\n".join(describe_own_words(agent, hints=tuple(context.get("hints", ()))))
+
         # Inner life — Maslow drives as felt states
         inner_life_str = format_inner_life(
             agent, self.config, self.world_state, told=context.get("told")
@@ -684,10 +755,18 @@ class AgenticLoop:
         question = (
             "Decide your next step. You may think briefly in your reply, then take "
             "exactly ONE action by calling its tool. Call set_goal or update_plan "
-            "only when you mean to change them."
+            "only when you mean to change them; call reflect, with your own words, "
+            "to keep a thought for your future self, which does not use your action."
             if tools
             else "What are you thinking? What do you do next?"
         )
+        if step == 0 and looking_back:
+            # The schedule's question, in the agent's own words and none other's
+            question = (
+                f"Every {self.config.agent_reflection_interval} ticks you are asked to look back. "
+                "Say first, in your own words, what you have noticed about how you have been "
+                "living, what has come of it, and what you intend. Then: " + question
+            )
 
         prompt = f"""You exist in a world alongside other agents like you. You were not given a name, a role, or instructions on how to behave. What you do is up to you.
 
@@ -715,6 +794,7 @@ YOUR RELATIONSHIPS WITH NEARBY AGENTS:
 
 YOUR MEMORY:
 {context["memory_summary"]}
+{own_words_str}
 
 YOUR SPECIALISATIONS: {spec_str}
 YOUR EXPERIENCE: {activity_str}
@@ -736,6 +816,7 @@ HOW THE WORLD WORKS:
 - COMMUNICATE "message" or COMMUNICATE "message" to Agent N — talk to nearby agents. Agents you interact with often develop stronger bonds, which provide greater social wellbeing.
 - MOVE north/south/east/west (or diagonals), or MOVE toward Agent N, or MOVE to [x, y].
 - SET_GOAL and UPDATE_PLAN to organise your thinking.
+- REFLECT "what you have noticed or concluded": keep it in your own words for your future self. It does not use your action.
 - COMPOSE structure1 + structure2: Combine two structures on your tile — the combination creates something new with unique properties.
 - PROPOSE_INNOVATION "description": Describe a new type of structure you want to invent. If feasible, it becomes a recipe everyone can learn.
 - PROPOSE_RULE "text": Propose a collective agreement for all agents. Others can ACCEPT_RULE #id or IGNORE_RULE #id. When enough agents accept, the rule becomes an established norm.
@@ -769,7 +850,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         """Parse the LLM's free-text response into one or more Actions.
 
         May return multiple actions (e.g. set_goal + move). Meta-actions
-        (SET_GOAL, UPDATE_PLAN) come first, followed by at most one
+        (SET_GOAL, UPDATE_PLAN, REFLECT) come first, followed by at most one
         physical action.
         """
         actions = self._parse_response_text(response, agent, world_state)
@@ -777,23 +858,27 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         # A reply that thinks out loud names several actions before settling on
         # one, and the first-match order in _parse_response_text favours
         # whichever category is checked first. When the reply closes with a
-        # line that is itself a command, that command is the decision.
+        # line that is itself a command, that command is the decision. A
+        # meta line after it (a goal, a plan, a kept thought) does not hide it.
         lines = [line for line in response.strip().splitlines() if line.strip()]
+        command_at = next(
+            (i for i in range(len(lines) - 1, -1, -1) if not _META_LINE.match(lines[i].strip())),
+            None,
+        )
         turn_ended = any(a.type == ActionType.DONE for a in actions)
-        if not turn_ended and len(lines) > 1 and _CLOSING_ACTION_LINE.match(lines[-1].strip()):
-            closing = self._parse_response_text(lines[-1], agent, world_state)
-            physical = [
-                a for a in closing
-                if a.type not in (ActionType.SET_GOAL, ActionType.UPDATE_PLAN)
-            ]
+        if (
+            not turn_ended
+            and command_at is not None
+            and command_at > 0
+            and _CLOSING_ACTION_LINE.match(lines[command_at].strip())
+        ):
+            closing = self._parse_response_text(lines[command_at], agent, world_state)
+            physical = [a for a in closing if a.type not in _META_ACTIONS]
             if physical:
                 # The words before the command are the reason for all it asks for
-                reason = reason_from("\n".join(lines[:-1]))
+                reason = reason_from("\n".join(lines[:command_at]))
                 physical[0].reasoning = reason
-                meta = [
-                    a for a in actions
-                    if a.type in (ActionType.SET_GOAL, ActionType.UPDATE_PLAN)
-                ]
+                meta = [a for a in actions if a.type in _META_ACTIONS]
                 for each in meta:
                     each.reasoning = reason
                 return meta + physical
@@ -808,6 +893,10 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
     ) -> list[Action]:
         """First-match parse of a text: meta-actions, then the first physical
         action category (in a fixed order) that appears anywhere in it."""
+        # A kept thought is read from the reply as the model wrote it, and
+        # kept as written: the quote marks read as straight ones below are
+        # for commands, not for the agent's own words
+        as_written = response.strip()
         text = response.strip()
         # Models sometimes type curly quotes; read them as straight ones
         for curly, straight in (("\u201c", '"'), ("\u201d", '"'), ("\u2018", "'"), ("\u2019", "'")):
@@ -837,6 +926,16 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
                     goal=goal_text,
                     reasoning=reason,
                 ))
+
+        # --- reflect ---
+        for kept_words in _kept_thoughts(as_written):
+            actions.append(
+                Action(
+                    type=ActionType.REFLECT,
+                    kept_words=kept_words,
+                    reasoning=reason,
+                )
+            )
 
         # --- update_plan ---
         plan_match = re.search(
@@ -2288,7 +2387,7 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         return " ".join(parts)
 
     # ------------------------------------------------------------------
-    # Goal and plan management
+    # Goal, plan and kept-word management
     # ------------------------------------------------------------------
 
     def _apply_goal(self, agent: AgentState, action: Action, tick: int) -> None:
@@ -2326,6 +2425,12 @@ IMPORTANT: You learn by DOING, not just thinking. Take a physical action every s
         if action.plan_steps:
             agent.plan = list(action.plan_steps)
             note_plan(agent, tick)
+
+    def _apply_reflect(self, agent: AgentState, action: Action, tick: int) -> bool:
+        """Keep the words of a REFLECT action for the agent. False when there were none."""
+        if not action.kept_words:
+            return False
+        return keep_words(agent, tick, action.kept_words, "kept")
 
 
 # ======================================================================

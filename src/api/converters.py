@@ -35,6 +35,7 @@ from src.api.schemas import (
     NeedsSchema,
     PositionSchema,
     RecipeListResponse,
+    ReflectionSchema,
     RelationshipSchema,
     ResourceSchema,
     RuleListResponse,
@@ -58,6 +59,7 @@ if TYPE_CHECKING:
         Message,
         MemoryEntry,
         Position,
+        Reflection,
         Resource,
         Structure,
         Tile,
@@ -177,6 +179,17 @@ def memory_to_schema(entry: MemoryEntry) -> MemoryEntrySchema:
     )
 
 
+def reflection_to_schema(kept: Reflection) -> ReflectionSchema:
+    """Convert a kept thought of the agent's to a ReflectionSchema."""
+    return ReflectionSchema(
+        tick_first=kept.tick_first,
+        tick_last=kept.tick_last,
+        times=kept.times,
+        text=kept.text,
+        origin=kept.origin,
+    )
+
+
 def action_to_schema(action: object) -> ActionSchema:
     """Convert an Action dataclass to an ActionSchema.
 
@@ -192,6 +205,7 @@ def action_to_schema(action: object) -> ActionSchema:
         target_agent_id=action.target_agent_id,
         goal=action.goal,
         plan_steps=action.plan_steps,
+        kept_words=action.kept_words,
         structure_type=action.structure_type,
         marker_message=action.marker_message,
         compose_targets=action.compose_targets,
@@ -249,6 +263,7 @@ def agent_to_detail(agent: AgentState) -> AgentDetailResponse:
         needs=needs_to_schema(agent.needs),
         capabilities=capabilities_to_schema(agent.capabilities),
         memories=[memory_to_schema(m) for m in agent.memories],
+        reflections=[reflection_to_schema(kept) for kept in agent.reflections],
         plan=list(agent.plan),
         inventory=list(agent.inventory),
         activity_counts=dict(agent.activity_counts),

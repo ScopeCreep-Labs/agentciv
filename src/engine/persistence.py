@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ from src.types import (
     Event,
     EventType,
     MemoryEntry,
+    Reflection,
     Message,
     NeedsState,
     Position,
@@ -192,6 +194,7 @@ class SimulationEncoder(json.JSONEncoder):
                 "goal_set_ticks": obj.goal_set_ticks,
                 "plan_set_tick": obj.plan_set_tick,
                 "plan_shapes": obj.plan_shapes,
+                "reflections": [asdict(kept) for kept in obj.reflections],
                 "rules_established_count": obj.rules_established_count,
                 "recent_actions": obj.recent_actions,
                 "maslow_level": obj.maslow_level,
@@ -389,6 +392,16 @@ def _decode_agent(d: dict) -> AgentState:
         goal_set_ticks=d.get("goal_set_ticks", {}),
         plan_set_tick=d.get("plan_set_tick"),
         plan_shapes=d.get("plan_shapes", []),
+        reflections=[
+            Reflection(
+                tick_first=kept["tick_first"],
+                tick_last=kept["tick_last"],
+                times=kept["times"],
+                text=kept["text"],
+                origin=kept["origin"],
+            )
+            for kept in d.get("reflections", [])
+        ],
         rules_established_count=d.get("rules_established_count", 0),
         recent_actions=d.get("recent_actions", []),
         maslow_level=d.get("maslow_level", 1),

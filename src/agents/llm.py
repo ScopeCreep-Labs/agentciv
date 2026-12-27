@@ -81,33 +81,48 @@ _THOUGHT_TAGS = re.compile(r"</?thought>", re.IGNORECASE)
 _THINKING_END = re.compile(r"</mm:think>", re.IGNORECASE)
 
 
-def reason_from(words: str) -> str:
-    """A model's words for one step, as the reason of its action.
+def words_whole(words: str) -> str:
+    """A model's words with a template's marks taken out, and nothing else removed.
 
-    The marks a model or its serving template puts into the reply are taken
-    out first. Whole sentences are then kept up to ``REASON_MAX_CHARS``. Words
-    left out are marked with an ellipsis after a sentence's end. Only a first
-    sentence that is by itself longer than the limit is cut inside a
-    sentence, and then at the end of a word.
+    An opened thought element's tags go and what they hold stays. What stands
+    before a thinking's closing mark is thinking, and the answer follows it.
     """
     words = words.strip()
     marks = list(_THINKING_END.finditer(words))
     if marks:
         words = words[marks[-1].end() :].strip()
-    words = _THOUGHT_TAGS.sub("", words).strip()
-    if len(words) <= REASON_MAX_CHARS:
+    return _THOUGHT_TAGS.sub("", words).strip()
+
+
+def sentences_up_to(words: str, limit: int) -> str:
+    """Whole sentences kept up to ``limit`` characters.
+
+    Words left out are marked with an ellipsis after a sentence's end. Only a
+    first sentence that is by itself longer than the limit is cut inside a
+    sentence, and then at the end of a word.
+    """
+    if len(words) <= limit:
         return words
     end = 0
     for mark in _SENTENCE_END.finditer(words):
-        if mark.start() > REASON_MAX_CHARS - 2:
+        if mark.start() > limit - 2:
             break
         # After a sentence's last mark, with the closing quotes that follow it
         end = mark.end(1) if mark.group(1) is not None else mark.start()
     if end == 0:
-        end = words.rfind(" ", 0, REASON_MAX_CHARS - 2)
+        end = words.rfind(" ", 0, limit - 2)
         if end <= 0:
-            end = REASON_MAX_CHARS - 2
+            end = limit - 2
     return words[:end].rstrip() + " …"
+
+
+def reason_from(words: str) -> str:
+    """A model's words for one step, as the reason of its action.
+
+    A template's marks are taken out first; whole sentences are then kept up
+    to ``REASON_MAX_CHARS`` as ``sentences_up_to`` says.
+    """
+    return sentences_up_to(words_whole(words), REASON_MAX_CHARS)
 
 
 # Providers whose API takes tools in the OpenAI shape

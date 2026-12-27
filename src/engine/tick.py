@@ -265,6 +265,20 @@ class TickEngine:
             reflection_due = (agent.age > 0 and agent.age % config.agent_reflection_interval == 0)
             plan_step_due = len(agent.plan) > 0
 
+            if reflection_due:
+                # The look-back is asked whether or not other events caused
+                # the turn: with perception events on nearly every tick, a
+                # look-back kept for an eventless tick never came
+                events = [
+                    *events,
+                    Event(
+                        type=EventType.REFLECTION,
+                        tick=tick,
+                        agent_id=agent.id,
+                        data={"trigger": "periodic_reflection"},
+                    ),
+                ]
+
             if events:
                 # Queue for agentic turn with all triggering events
                 agentic_queue.append((agent, events))
@@ -280,16 +294,6 @@ class TickEngine:
                             agent_id=agent.id,
                             data=evt.data,
                         ))
-
-            elif reflection_due:
-                reflection_event = Event(
-                    type=EventType.REFLECTION,
-                    tick=tick,
-                    agent_id=agent.id,
-                    data={"trigger": "periodic_reflection"},
-                )
-                agentic_queue.append((agent, [reflection_event]))
-                self.state.events_this_tick.append(reflection_event)
 
             elif plan_step_due:
                 # Agent has a plan — trigger an agentic turn to execute the next step

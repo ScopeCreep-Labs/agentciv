@@ -112,6 +112,18 @@ class MemoryEntrySchema(BaseModel):
     access_count: int
 
 
+class ReflectionSchema(BaseModel):
+    """Something the agent said of itself, in its own words, and kept for it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    tick_first: int
+    tick_last: int
+    times: int
+    text: str
+    origin: str
+
+
 class ActionSchema(BaseModel):
     """An action taken or being taken by an agent.
 
@@ -127,6 +139,7 @@ class ActionSchema(BaseModel):
     target_agent_id: int | None = None
     goal: str | None = None
     plan_steps: list[str] | None = None
+    kept_words: str | None = None
     structure_type: str | None = None
     marker_message: str | None = None
     compose_targets: list[str] | None = None
@@ -195,6 +208,7 @@ class AgentDetailResponse(BaseModel):
     needs: NeedsSchema
     capabilities: CapabilitiesSchema
     memories: list[MemoryEntrySchema] = Field(default_factory=list)
+    reflections: list[ReflectionSchema] = Field(default_factory=list)
     plan: list[str] = Field(default_factory=list)
     inventory: list[str] = Field(default_factory=list)
     activity_counts: dict[str, int] = Field(default_factory=dict)

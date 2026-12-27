@@ -24,7 +24,6 @@ _EVENT_IMPORTANCE: dict[EventType, float] = {
     EventType.AGENT_LEFT_PERCEPTION: 0.3,
     EventType.WELLBEING_INCREASED: 0.6,
     EventType.ENVIRONMENTAL_CHANGE: 0.8,
-    EventType.REFLECTION: 0.5,
     EventType.RECEIVED_MESSAGE: 0.7,
     EventType.PLAN_STEP_DUE: 0.4,
     EventType.STRUCTURE_DISCOVERED: 0.7,
@@ -102,8 +101,14 @@ class MemoryStore:
     # Recording helpers
     # ------------------------------------------------------------------
 
-    def record_event(self, event: Event) -> MemoryEntry:
-        """Convert an Event into a MemoryEntry and store it."""
+    def record_event(self, event: Event) -> MemoryEntry | None:
+        """Convert an Event into a MemoryEntry and store it.
+
+        A look-back is not recorded: its marker said nothing, and what the
+        agent said at it is kept apart, whole (see src.agents.reflection).
+        """
+        if event.type == EventType.REFLECTION:
+            return None
         importance = _EVENT_IMPORTANCE.get(event.type, 0.5)
         summary = self._event_to_summary(event)
         entry = MemoryEntry(tick=event.tick, summary=summary, importance=importance)
@@ -203,8 +208,6 @@ class MemoryStore:
             case EventType.ENVIRONMENTAL_CHANGE:
                 desc = data.get("description", "unknown change")
                 return f"Environmental change detected: {desc}."
-            case EventType.REFLECTION:
-                return "Periodic self-reflection moment."
             case EventType.RECEIVED_MESSAGE:
                 sender = data.get("sender_id", "unknown")
                 msg = data.get("content", "") or data.get("message", "")

@@ -32,6 +32,7 @@ PLACEHOLDER = "I will wait and observe."
 TOOLS = {
     "set_goal",
     "update_plan",
+    "reflect",
     "gather",
     "move",
     "build",
@@ -520,7 +521,9 @@ def test_the_prompt_asks_for_a_tool_call_only_in_tool_mode():
 
     with_tools = loop._build_agentic_prompt(agent, context, 0, tools=True)
 
-    assert with_tools.endswith("only when you mean to change them.")
+    assert with_tools.endswith(
+        "to keep a thought for your future self, which does not use your action."
+    )
     assert loop._build_agentic_prompt(agent, context, 0).endswith("What do you do next?")
 
 

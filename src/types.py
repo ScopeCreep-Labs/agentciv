@@ -325,6 +325,7 @@ class ActionType(str, Enum):
     WAIT = "wait"
     SET_GOAL = "set_goal"           # agent sets a new goal
     UPDATE_PLAN = "update_plan"     # agent updates its multi-step plan
+    REFLECT = "reflect"             # agent keeps a thought in its own words
     DONE = "done"                   # agent ends its agentic turn
     BUILD = "build"                 # build a structure on current tile
     CONSUME = "consume"             # consume a resource from inventory to satisfy need
@@ -348,6 +349,7 @@ class Action:
     target_agent_id: Optional[int] = None          # COMMUNICATE: who to address (-1 = broadcast)
     goal: Optional[str] = None                     # SET_GOAL: the goal text
     plan_steps: Optional[list[str]] = None         # UPDATE_PLAN: ordered plan steps
+    kept_words: str | None = None                   # REFLECT: the words the agent keeps
     structure_type: Optional[str] = None           # BUILD: which structure to build
     marker_message: Optional[str] = None           # BUILD marker: the message to write
     compose_targets: Optional[list[str]] = None    # COMPOSE: structure types to combine
@@ -412,6 +414,21 @@ class MemoryEntry:
     summary: str
     importance: float = 0.5     # higher = retained longer during eviction
     access_count: int = 0       # incremented each time included in LLM prompt
+
+
+@dataclass
+class Reflection:
+    """Something the agent said of itself, in its own words, and kept for it.
+
+    The same words said again count on ``times`` and take the later tick.
+    ``origin`` is "looking back" or "kept".
+    """
+
+    tick_first: int
+    tick_last: int
+    times: int
+    text: str
+    origin: str
 
 
 # ---------------------------------------------------------------------------
@@ -515,6 +532,8 @@ class AgentState:
     goal_set_ticks: dict[str, int] = field(default_factory=dict)
     plan_set_tick: int | None = None
     plan_shapes: list[list[str]] = field(default_factory=list)
+    # The agent's own words, kept for it apart from its memory of events
+    reflections: list[Reflection] = field(default_factory=list)
     rules_established_count: int = 0        # rules this agent proposed that became established
     recent_actions: list[str] = field(default_factory=list)  # action types from recent ticks
     maslow_level: int = 1                   # highest active Maslow level (1-8)

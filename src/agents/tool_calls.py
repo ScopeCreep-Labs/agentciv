@@ -5,7 +5,8 @@ becomes the same ``Action`` the text parser builds, so everything after the
 decision (execution, feedback, events, memory) is unchanged. No action is
 inferred from the words of the reply.
 
-One step is one action. A reply may also set a goal or replace a plan. A call
+One step is one action. A reply may also set a goal, replace a plan or keep a
+thought. A call
 that cannot be carried out becomes a wait that carries the reason, so the
 agent is told and nothing is done.
 """
@@ -22,6 +23,7 @@ BASE_STRUCTURES = ("shelter", "storage", "marker", "path")
 
 GOAL_TOOL = "set_goal"
 PLAN_TOOL = "update_plan"
+REFLECT_TOOL = "reflect"
 
 # One step, by compass name. A test checks these against the text parser's own.
 DIRECTIONS: dict[str, tuple[int, int]] = {
@@ -188,6 +190,14 @@ def tool_definitions() -> list[dict]:
             "Replace your plan with these steps, in order.",
             {"steps": {"type": "array", "items": {"type": "string"}}},
             ("steps",),
+        ),
+        _tool(
+            REFLECT_TOOL,
+            "Keep a thought for your future self, in your own words: something you "
+            "noticed, concluded or intend. It is shown to you at later turns and "
+            "does not use your action.",
+            {"text": {"type": "string", "description": "The thought, in your own words."}},
+            ("text",),
         ),
     ]
 
@@ -417,6 +427,15 @@ def _set_goal(call: ToolCall) -> Action:
     return Action(type=ActionType.SET_GOAL, goal=goal)
 
 
+def _reflect(call: ToolCall) -> Action:
+    text = _text(call.arguments, "text") if call.arguments is not None else None
+    if text is None:
+        return _problem(
+            _unreadable(call) if call.arguments is None else "reflect needs the words to keep."
+        )
+    return Action(type=ActionType.REFLECT, kept_words=text)
+
+
 def _update_plan(call: ToolCall) -> Action:
     steps = call.arguments.get("steps") if call.arguments is not None else None
     steps = (
@@ -444,6 +463,10 @@ def describe_calls(calls: list[ToolCall]) -> str:
     return "; ".join(parts)
 
 
+# The calls that change nothing in the world: a goal, a plan, a kept thought
+_META_TOOLS = {GOAL_TOOL: _set_goal, PLAN_TOOL: _update_plan, REFLECT_TOOL: _reflect}
+
+
 def actions_from_calls(
     calls: list[ToolCall],
     agent: AgentState,
@@ -464,8 +487,8 @@ def actions_from_calls(
     notes: list[str] = []
 
     for call in calls:
-        if call.name in (GOAL_TOOL, PLAN_TOOL):
-            made = _set_goal(call) if call.name == GOAL_TOOL else _update_plan(call)
+        if call.name in (GOAL_TOOL, PLAN_TOOL, REFLECT_TOOL):
+            made = _META_TOOLS[call.name](call)
             if made.problem is None:
                 meta.append(made)
             else:
