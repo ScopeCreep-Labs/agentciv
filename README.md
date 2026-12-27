@@ -197,7 +197,11 @@ agent_backends:
   gemma_b: "6-11"                       # agents 6-11 speak gemma_b
 ```
 
-Agents that match no list, including ones that arrive later, use the default backend. Each backend keeps its own request cap (`max_concurrent_llm_calls`), so two models with four slots each run eight calls at once. Narration, milestone commentary and the judging of innovations and compositions always use the default backend, and the name `default` cannot be defined under `llm_backends`. `llm_base_url`, `llm_timeout_seconds` and `llm_extra_body` can be set per backend the same way. See `config_llama_gemma_mixed.yaml` for a complete example.
+Agents that match no list, including ones that arrive later, use the default backend. Each backend keeps its own request cap (`max_concurrent_llm_calls`), so two models with four slots each run eight calls at once. Narration, milestone commentary and the judging of innovations and compositions always use the default backend, and the name `default` cannot be defined under `llm_backends`. `llm_base_url`, `llm_timeout_seconds`, `llm_extra_body` and `llm_tool_calling` can be set per backend the same way. See `config_llama_gemma_mixed.yaml` for a complete example.
+
+#### Deciding by tool calls
+
+By default an agent writes its decision in words and AgentCiv reads them out of the text. With `llm_tool_calling: true` (OpenAI-compatible providers only: `openai` and `local`) the actions are offered to the model as tools and the decision is read from the calls it makes, so nothing is inferred from prose: a goal is set only by a `set_goal` call, and one step takes the first action called. A reply that calls nothing is read as text for an action only. Reading words misreads some replies from models that think out loud or put their reasoning in the answer; tool calls avoid that.
 
 ### Layer 2: Agent psychology (edit prompts)
 

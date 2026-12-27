@@ -18,10 +18,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import json
 import logging
 import os
 from collections.abc import Callable
-from typing import Optional
+from typing import Any, Optional
 
 from src.config import SimulationConfig
 
@@ -34,6 +35,59 @@ _FALLBACK_RESPONSE = "I will wait and observe."
 def is_fallback_reply(text: str) -> bool:
     """Whether a reply is the placeholder call_llm returns when a call fails."""
     return text == _FALLBACK_RESPONSE
+
+
+@dataclasses.dataclass(frozen=True)
+class ToolCall:
+    """One tool call in a model's reply.
+
+    ``arguments`` is None when they could not be read, and ``error`` says why.
+    """
+
+    name: str
+    arguments: dict | None
+    raw: str
+    error: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class Decision:
+    """A model's reply to a request that offered tools.
+
+    ``fallback`` is set when the model could not be reached at all; ``text``
+    is then the placeholder reply.
+    """
+
+    text: str
+    calls: list[ToolCall]
+    fallback: bool = False
+
+
+# Providers whose API takes tools in the OpenAI shape
+_TOOL_CALLING_PROVIDERS = ("openai", "local")
+
+
+def _unreachable() -> Decision:
+    """The decision when the model could not be reached."""
+    return Decision(text=_FALLBACK_RESPONSE, calls=[], fallback=True)
+
+
+def _read_tool_call(call: Any) -> ToolCall:
+    """One call as the SDK returns it: its name, and its arguments if they can be read."""
+    raw = call.function.arguments or ""
+    if not raw.strip():
+        # A call that takes no arguments can come with nothing to read
+        return ToolCall(name=call.function.name, arguments={}, raw=raw)
+    error = None
+    try:
+        arguments = json.loads(raw)
+    except ValueError:
+        arguments, error = None, "its arguments were not valid JSON"
+    else:
+        if not isinstance(arguments, dict):
+            arguments, error = None, "its arguments were not an object of named values"
+    return ToolCall(name=call.function.name, arguments=arguments, raw=raw, error=error)
+
 
 # Exponential backoff parameters
 _MAX_RETRIES = 3
@@ -52,14 +106,18 @@ class LLMClient:
         self.temperature = config.llm_temperature
         self.timeout_seconds = config.llm_timeout_seconds
         self.extra_body = config.llm_extra_body
+        self.tool_calling = config.llm_tool_calling
+        if self.tool_calling and self.provider not in _TOOL_CALLING_PROVIDERS:
+            raise ValueError(
+                f"llm_tool_calling needs the openai or local provider, not {self.provider}"
+            )
 
         # Read API key from the env var specified in config, with fallback
         self.api_key: str = os.environ.get(config.api_key_env_var, "") or ""
 
         # For local provider, the custom base URL
-        self.base_url: str = (
-            config.llm_base_url
-            or os.environ.get("AGENT_CIV_API_BASE", "http://localhost:11434/v1")
+        self.base_url: str = config.llm_base_url or os.environ.get(
+            "AGENT_CIV_API_BASE", "http://localhost:11434/v1"
         )
 
         # This backend's cap on in-flight requests (0 = unlimited)
@@ -88,11 +146,24 @@ class LLMClient:
     def backends(self) -> dict[str, LLMClient]:
         return {"default": self}
 
+    @property
+    def supports_tools(self) -> bool:
+        """Whether this backend is asked for its decisions as tool calls."""
+        return self.tool_calling
+
     async def call_llm(self, prompt: str) -> str:
         """Send a prompt to the configured LLM and return the response text.
 
         Retries with exponential backoff on rate-limit (429) errors.
         Returns a safe fallback string on unrecoverable failure.
+        """
+        return (await self.decide(prompt)).text
+
+    async def decide(self, prompt: str, tools: list[dict] | None = None) -> Decision:
+        """Send a prompt, offering tools, and return the model's decision.
+
+        The same retries and timeout as call_llm. When the model cannot be
+        reached, the decision is the placeholder reply with ``fallback`` set.
         """
         backoff = _INITIAL_BACKOFF_SECONDS
 
@@ -102,19 +173,23 @@ class LLMClient:
                 # against the call timeout
                 async with self._slot:
                     return await asyncio.wait_for(
-                        self._call(prompt), timeout=self.timeout_seconds,
+                        self._decide(prompt, tools),
+                        timeout=self.timeout_seconds,
                     )
 
             except asyncio.TimeoutError:
                 logger.warning(
                     "LLM call timed out after %.0fs (provider=%s, attempt=%d/%d)",
-                    self.timeout_seconds, self.provider, attempt + 1, _MAX_RETRIES + 1,
+                    self.timeout_seconds,
+                    self.provider,
+                    attempt + 1,
+                    _MAX_RETRIES + 1,
                 )
                 if attempt < _MAX_RETRIES:
                     await asyncio.sleep(backoff)
                     backoff *= 2
                     continue
-                return _FALLBACK_RESPONSE
+                return _unreachable()
 
             except Exception as exc:
                 exc_str = str(exc).lower()
@@ -145,21 +220,36 @@ class LLMClient:
                 else:
                     logger.error(
                         "LLM call failed (provider=%s, attempt=%d): %s",
-                        self.provider, attempt + 1, exc,
+                        self.provider,
+                        attempt + 1,
+                        exc,
                     )
-                return _FALLBACK_RESPONSE
+                return _unreachable()
 
-        return _FALLBACK_RESPONSE
+        return _unreachable()
 
     # ------------------------------------------------------------------
     # Provider dispatch
     # ------------------------------------------------------------------
 
-    async def _call(self, prompt: str) -> str:
+    async def _decide(self, prompt: str, tools: list[dict] | None) -> Decision:
         """One request to this backend's provider."""
+        if not tools:
+            return Decision(text=await self._call(prompt), calls=[])
         match self.provider:
             case "openai" | "local":
-                return await self._call_openai(prompt)
+                return await self._call_openai(prompt, tools)
+            case _:
+                # Refused when the client is built, so not reached
+                raise ValueError(
+                    f"llm_tool_calling needs the openai or local provider, not {self.provider}"
+                )
+
+    async def _call(self, prompt: str) -> str:
+        """One request answered in words."""
+        match self.provider:
+            case "openai" | "local":
+                return (await self._call_openai(prompt, tools=None)).text
             case "anthropic":
                 return await self._call_anthropic(prompt)
             case "google":
@@ -172,8 +262,11 @@ class LLMClient:
     # Provider implementations
     # ------------------------------------------------------------------
 
-    async def _call_openai(self, prompt: str) -> str:
-        """Call OpenAI or OpenAI-compatible API (also used for 'local' provider)."""
+    async def _call_openai(self, prompt: str, tools: list[dict] | None = None) -> Decision:
+        """Call OpenAI or OpenAI-compatible API (also used for 'local' provider).
+
+        With tools, the reply's calls are read back alongside its words.
+        """
         try:
             from openai import AsyncOpenAI
         except ImportError:
@@ -193,16 +286,26 @@ class LLMClient:
             self._openai_client = AsyncOpenAI(**kwargs)
 
         client: AsyncOpenAI = self._openai_client  # type: ignore[assignment]
+        offered: dict = {}
+        if tools:
+            offered = {"tools": tools, "tool_choice": "auto"}
         response = await client.chat.completions.create(
             model=self.model,
             messages=[{"role": "user", "content": prompt}],
             max_tokens=self.max_tokens,
             temperature=self.temperature,
             extra_body=self.extra_body or None,
+            **offered,
         )
 
-        choice = response.choices[0]
-        return choice.message.content or _FALLBACK_RESPONSE
+        message = response.choices[0].message
+        calls = [_read_tool_call(call) for call in (message.tool_calls or [])]
+        text = message.content or ""
+        if not text and not calls:
+            # Nothing to read in the reply: the same decision as a failed call,
+            # so that a turn which stops getting replies ends as it always did
+            return _unreachable()
+        return Decision(text=text, calls=calls)
 
     async def _call_anthropic(self, prompt: str) -> str:
         """Call the Anthropic Messages API."""
@@ -264,9 +367,7 @@ class LLMClient:
                     raise Exception("429 rate limit from Google API")
                 if resp.status != 200:
                     body = await resp.text()
-                    raise Exception(
-                        f"Google API returned {resp.status}: {body[:300]}"
-                    )
+                    raise Exception(f"Google API returned {resp.status}: {body[:300]}")
                 data = await resp.json()
 
         # Parse the Gemini response
@@ -296,12 +397,15 @@ _BACKEND_FIELDS = (
     "llm_temperature",
     "llm_timeout_seconds",
     "llm_extra_body",
+    "llm_tool_calling",
     "max_concurrent_llm_calls",
 )
 
 
 def _backend_config(
-    config: SimulationConfig, name: str, overrides: dict,
+    config: SimulationConfig,
+    name: str,
+    overrides: dict,
 ) -> SimulationConfig:
     """The simulation config as the named backend sees it."""
     if not isinstance(overrides, dict):
@@ -364,9 +468,12 @@ class LLMPool:
                     "llm_backends cannot define 'default': "
                     "the top-level LLM settings are the default backend"
                 )
-            self.backends[name] = client_factory(
-                _backend_config(config, name, overrides), name=name,
-            )
+            backend_config = _backend_config(config, name, overrides)
+            try:
+                self.backends[name] = client_factory(backend_config, name=name)
+            except ValueError as exc:
+                # The client's own checks do not know which backend they are for
+                raise ValueError(f"llm_backends '{name}': {exc}") from None
         self._routes: list[tuple[frozenset[int] | None, LLMClient]] = []
         for name, spec in config.agent_backends.items():
             if name not in self.backends:

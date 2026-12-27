@@ -50,7 +50,8 @@ from src.engine.structures import (
     repair_structure,
     store_resource,
 )
-from src.agents.llm import LLMClient, LLMPool
+from src.agents.llm import LLMClient, LLMPool, is_fallback_reply
+from src.agents.tool_calls import actions_from_calls, describe_calls, tool_definitions
 from src.agents.memory import MemoryStore
 from src.agents.perception import visible_tiles, visible_resources, visible_agents
 from src.agents.specialisation import (
@@ -83,6 +84,10 @@ _DIRECTION_MAP: dict[str, tuple[int, int]] = {
     "right": (1, 0),
     "left": (-1, 0),
 }
+
+# Actions that words can never ask for when tools are offered: only a call
+# may set a goal, replace a plan or end the turn
+_ONLY_A_CALL_MAY = (ActionType.SET_GOAL, ActionType.UPDATE_PLAN, ActionType.DONE)
 
 # A line that is itself a command, e.g. "gather water", "**ACTION:** move
 # north" or 'COMMUNICATE "hello" to Entity 3'
@@ -204,24 +209,50 @@ class AgenticLoop:
 
         for step in range(self.config.max_steps_per_agentic_turn):
             # 1. REASON: call LLM
-            prompt = self._build_agentic_prompt(agent, context, step)
-            response = await llm.call_llm(prompt)
+            offered = tool_definitions() if llm.supports_tools else None
+            prompt = self._build_agentic_prompt(agent, context, step, tools=offered is not None)
+            notes: list[str] = []
+            if offered is not None:
+                # The decision is read from the calls, never from the words
+                decision = await llm.decide(prompt, offered)
+                response = decision.text
+                unreachable = decision.fallback
+            else:
+                response = await llm.call_llm(prompt)
+                unreachable = is_fallback_reply(response)
 
             # If the LLM is unreachable (fallback response), don't burn more steps
-            if response == "I will wait and observe." and step > 0:
+            if unreachable and step > 0:
                 break
 
             # Emit REASONING_STEP
+            shown = response
+            if offered is not None and not shown.strip():
+                # A model may call a tool without a word: show what it called
+                shown = describe_calls(decision.calls)
             await self.bus.emit(BusEvent(
                 type=BusEventType.REASONING_STEP,
                 tick=tick,
                 agent_id=agent.id,
-                data={"step": step, "response": response[:500]},
+                data={"step": step, "response": shown[:500]},
             ))
 
-            # 2. ACT: parse response into actions
+            # 2. ACT: turn the reply into actions
             # The LLM may set a goal AND take a physical action in one response.
-            parsed = self._parse_agentic_response(response, agent, world_state)
+            if offered is not None and decision.calls:
+                parsed, notes = actions_from_calls(
+                    decision.calls, agent, world_state, response
+                )
+            else:
+                # A model without tools, or a reply of words with no call. With
+                # tools, words can ask for an action, but never set a goal or a
+                # plan or end the turn: only a call does that.
+                parsed = self._parse_agentic_response(response, agent, world_state)
+                if offered is not None:
+                    parsed = [
+                        action for action in parsed
+                        if action.type not in _ONLY_A_CALL_MAY
+                    ]
 
             # Handle meta-actions inline (goal, plan) — these don't consume a step
             physical_action: Action | None = None
@@ -361,7 +392,10 @@ class AgenticLoop:
             # their execute methods since they need outcome data (success/fail).
 
             # 3. OBSERVE: re-perceive the world
-            observation = self._observe(agent, physical_action, world, world_state, action_feedback)
+            observation = self._observe(
+                agent, physical_action, world, world_state, action_feedback,
+                note=" ".join(notes),
+            )
             context["observations"].append(observation)
 
             # Emit OBSERVATION
@@ -537,8 +571,11 @@ class AgenticLoop:
         agent: AgentState,
         context: dict[str, Any],
         step: int,
+        tools: bool = False,
     ) -> str:
         """Build the LLM prompt for a single reasoning step.
+
+        With ``tools``, the closing question asks for the decision as a tool call.
 
         CRITICAL: No human behavioral instructions. No names, no personalities,
         no social norms. Just state, perception, memory, and available actions.
@@ -623,6 +660,15 @@ class AgenticLoop:
                     reqs = " + ".join(recipe.inputs)
                     innovation_build_lines += f"\n  * {recipe.output_name} ({reqs}) — {recipe.output_description} [command: BUILD {build_name}]"
 
+        # How to answer depends on whether the actions are offered as tools
+        question = (
+            "Decide your next step. You may think briefly in your reply, then take "
+            "exactly ONE action by calling its tool. Call set_goal or update_plan "
+            "only when you mean to change them."
+            if tools
+            else "What are you thinking? What do you do next?"
+        )
+
         prompt = f"""You exist in a world alongside other entities like you. You were not given a name, a role, or instructions on how to behave. What you do is up to you.
 
 Think out loud — express your inner thoughts naturally, as if talking to yourself. What do you notice? What do you want? What worries you? What interests you? Be specific and personal.
@@ -685,7 +731,7 @@ THINGS YOU'VE NOTICED ABOUT THIS WORLD:
 
 IMPORTANT: You learn by DOING, not just thinking. Take a physical action every step — gather, move, build, communicate, explore. If unsure, gather resources or move toward another entity. Reflection is valuable, but act on your reflections.
 
-What are you thinking? What do you do next?"""
+{question}"""
 
         return prompt
 
@@ -2025,10 +2071,13 @@ What are you thinking? What do you do next?"""
         world: World,
         world_state: WorldState,
         action_feedback: str = "",
+        note: str = "",
     ) -> str:
         """Re-perceive the world after an action and return a text description.
 
         The observation tells the agent what changed as a result of their action.
+        ``note`` adds something else it should know about this step, such as a
+        second call that was not carried out.
         """
         # Re-run perception
         vis_res = visible_resources(
@@ -2152,7 +2201,11 @@ What are you thinking? What do you do next?"""
                 parts.append(f"You repaired a structure. Remaining inventory: {', '.join(agent.inventory) or 'empty'}.")
 
         elif action.type == ActionType.WAIT:
-            parts.append("You waited.")
+            # A wait can carry why an action could not be carried out as written
+            parts.append(action_feedback or "You waited.")
+
+        if note:
+            parts.append(note)
 
         # Describe what's visible now — distinguish on-tile from nearby
         res_here: list[str] = []

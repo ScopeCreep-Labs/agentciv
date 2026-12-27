@@ -167,6 +167,10 @@ class SimulationConfig:
     llm_temperature: float = 0.7
     llm_timeout_seconds: float = 30.0         # per-call timeout; raise for slow local models
     llm_extra_body: dict = field(default_factory=dict)  # extra JSON fields sent per request
+    # Offer the actions to the model as tools and read its decision from the
+    # calls it makes, rather than from the words of its reply. OpenAI-compatible
+    # providers only (openai and local). Off: decisions are read from the text.
+    llm_tool_calling: bool = False
 
     # -- Multiple models ------------------------------------------------------
     # Named alternatives to the default backend above, e.g.
