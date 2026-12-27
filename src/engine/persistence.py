@@ -466,18 +466,26 @@ def save_state(world_state: WorldState, path: str | Path) -> None:
     os.replace(tmp, target)
 
 
+def tick_snapshot_path(path: str | Path, tick: int) -> Path:
+    """The file that holds the snapshot of a tick: ``snapshots/tick_NNNN.json``.
+
+    A run writes one after every tick when it is started with ``--record``.
+    ``tick`` is the state's own counter: the snapshot of tick N is the state
+    after N ticks have run, which is also what ``GET /api/state`` reports.
+    """
+    return Path(path) / "snapshots" / f"tick_{tick:04d}.json"
+
+
 def save_tick_snapshot(world_state: WorldState, path: str | Path) -> None:
     """Save a per-tick snapshot for replay recording.
 
-    Saves to snapshots/tick_NNNN.json within the given directory.
-    Uses compact JSON (no indent) to minimise file size.
+    Writes the file named by ``tick_snapshot_path``. The snapshot is written
+    to a temporary file and renamed into place, so a reader never sees a
+    half-written one. Uses compact JSON (no indent) to minimise file size.
     """
-    path = Path(path) / "snapshots"
-    path.mkdir(parents=True, exist_ok=True)
-
-    tick = world_state.tick
-    target = path / f"tick_{tick:04d}.json"
-    tmp = path / f"tick_{tick:04d}.json.tmp"
+    target = tick_snapshot_path(path, world_state.tick)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".json.tmp")
 
     encoder = SimulationEncoder()
     data = encoder.default(world_state)
@@ -488,6 +496,60 @@ def save_tick_snapshot(world_state: WorldState, path: str | Path) -> None:
         os.fsync(f.fileno())
 
     os.replace(tmp, target)
+
+
+def load_tick_snapshot(path: str | Path, tick: int) -> WorldState | None:
+    """Load the snapshot of one tick, or None when the run kept none.
+
+    A run keeps them only when it is started with ``--record``. A file that
+    exists but cannot be read or decoded raises, so that a damaged snapshot
+    is reported rather than mistaken for a missing one.
+    """
+    snapshot = tick_snapshot_path(path, tick)
+    if not snapshot.exists():
+        return None
+
+    with open(snapshot) as f:
+        data = json.load(f)
+
+    return _decode_world_state(data)
+
+
+def _snapshot_tick(name: str) -> int | None:
+    """The tick named by a snapshot file, or None for any other file name."""
+    for suffix in (".json", ".json.tmp"):
+        if name.startswith("tick_") and name.endswith(suffix):
+            digits = name[len("tick_") : len(name) - len(suffix)]
+            return int(digits) if digits.isdecimal() else None
+    return None
+
+
+def drop_tick_snapshots(path: str | Path, after: int | None = None) -> int:
+    """Remove the per-tick snapshots that no longer describe this run.
+
+    Returns how many were removed. A fresh world drops every snapshot; a run
+    that resumes at a tick drops those after it and keeps the rest. The ones
+    dropped belong to a timeline that will not happen again, and serving or
+    replaying them would mix two runs. Only snapshot files go, finished or
+    half-written; nothing else in the folder is touched.
+
+    ``after`` is the tick a run resumed from, or None for a fresh world.
+    """
+    folder = Path(path) / "snapshots"
+    if not folder.is_dir():
+        return 0
+
+    dropped = 0
+    for file in sorted(folder.iterdir()):
+        # Only a file can be a snapshot, whatever its name says
+        if not file.is_file():
+            continue
+        tick = _snapshot_tick(file.name)
+        if tick is None or (after is not None and tick <= after):
+            continue
+        file.unlink()
+        dropped += 1
+    return dropped
 
 
 def load_state(path: str | Path) -> WorldState:

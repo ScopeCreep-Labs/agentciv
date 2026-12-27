@@ -43,6 +43,9 @@ class SimulationState:
         self.chronicle: Chronicle | None = None
         self.config: SimulationConfig | None = None
         self.start_time: float = time.time()
+        # Whether the run was started with --record and so keeps a snapshot
+        # of every tick
+        self.recording: bool = False
 
 
 # Module-level singleton — populated by the run script.

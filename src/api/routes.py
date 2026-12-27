@@ -347,24 +347,63 @@ async def get_config():
 
 @router.get("/api/state/history/{tick}", response_model=WorldStateResponse)
 async def get_state_history(tick: int):
-    """World state from a persistence snapshot.
+    """The world as it stood at a tick, for a running simulation.
 
-    The simulation saves state to disk every `save_interval` ticks.
-    This endpoint loads the most recent snapshot at or before the
-    requested tick. Returns 404 if no snapshot is available.
+    A tick is numbered as `GET /api/state` numbers it: tick N is the state
+    after N ticks have run. A run started with `--record` keeps a snapshot of
+    every tick, written as the tick ends, and that is served exactly. Any
+    other run keeps only the checkpoint, rewritten every `save_interval`
+    ticks. That is served when its own tick is not later than the requested
+    one, but its tick is not a reliable position: one written mid-run is
+    saved just before the counter advances, so its content is the end of
+    that tick, one ahead of its number. Returns 404 when nothing covers the
+    tick or the tick is later than the simulation has got.
     """
     _require_simulation()
 
     if sim_state.config is None:
         raise HTTPException(status_code=503, detail="Configuration not available.")
 
-    save_path = Path(sim_state.config.save_path)
-    state_file = save_path / "world_state.json"
+    current = sim_state.world_state.tick
+    if tick > current:
+        # Only a folder reused for a new run can hold a snapshot of a tick the
+        # simulation has not reached, and it would be another run's world
+        raise HTTPException(
+            status_code=404,
+            detail=f"Tick {tick} has not happened yet; the simulation is at tick {current}.",
+        )
 
+    save_path = Path(sim_state.config.save_path)
+
+    try:
+        from src.engine.persistence import load_tick_snapshot
+        recorded = load_tick_snapshot(save_path, tick)
+    except Exception as exc:
+        # Unreadable, undecodable, or not a world state: report it rather than
+        # replace it with another tick's state
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to load the snapshot of tick {tick}: {exc}",
+        )
+    if recorded is not None:
+        return world_state_to_response(recorded)
+
+    if sim_state.recording:
+        # A snapshot is written as its tick ends, so a tick the simulation
+        # has got to can lack one for a moment. The checkpoint would be stale.
+        raise HTTPException(
+            status_code=404,
+            detail=f"Tick {tick} has no snapshot yet.",
+        )
+
+    state_file = save_path / "world_state.json"
     if not state_file.exists():
         raise HTTPException(
             status_code=404,
-            detail=f"No snapshot file found at {state_file}.",
+            detail=(
+                f"No state of tick {tick}: this run keeps no snapshot of it, "
+                f"and there is no checkpoint at {state_file}."
+            ),
         )
 
     try:
@@ -376,14 +415,15 @@ async def get_state_history(tick: int):
             detail=f"Failed to load snapshot: {exc}",
         )
 
-    # The simulation overwrites a single snapshot file. If the saved
-    # tick is later than the requested tick, we cannot serve the request.
+    # The simulation overwrites a single checkpoint. If its tick is later than
+    # the requested tick, it cannot stand in for that tick.
     if loaded.tick > tick:
         raise HTTPException(
             status_code=404,
             detail=(
-                f"Requested tick {tick} but the only available snapshot is "
-                f"from tick {loaded.tick} (later). Per-tick snapshots are not retained."
+                f"No state of tick {tick}: this run keeps no snapshot of it, and the "
+                f"only checkpoint is from tick {loaded.tick} (later). Start a run with "
+                f"--record to keep every tick."
             ),
         )
 

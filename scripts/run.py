@@ -34,7 +34,12 @@ from src.types import (
 from src.engine.world import World
 from src.engine.environment import generate_world
 from src.engine.tick import TickEngine
-from src.engine.persistence import load_state, save_state, save_tick_snapshot
+from src.engine.persistence import (
+    drop_tick_snapshots,
+    load_state,
+    save_state,
+    save_tick_snapshot,
+)
 from src.agents.llm import LLMClient, LLMPool, make_llm_client
 from src.watcher.chronicle import Chronicle
 from src.watcher.watcher import Watcher
@@ -552,6 +557,7 @@ async def async_main() -> None:
 
     # ---- Try to resume from saved state ----
     state_file = os.path.join(config.save_path, "world_state.json")
+    resumed = False
     if os.path.exists(state_file):
         try:
             world_state = load_state(config.save_path)
@@ -562,6 +568,7 @@ async def async_main() -> None:
                 "Resumed from tick %d: %d agents",
                 world_state.tick, len(world_state.agents),
             )
+            resumed = True
         except Exception as exc:
             print(f"{_YELLOW}Saved state exists but failed to load: {exc}{_RESET}")
             print(f"{_YELLOW}Generating fresh world...{_RESET}")
@@ -578,6 +585,18 @@ async def async_main() -> None:
             config.grid_width, config.grid_height,
             len(world_state.agents), len(config.resource_types),
         )
+
+    # Snapshots of ticks this run will not pass through again belong to a run
+    # that is over. Drop them, so that neither the history route nor a replay
+    # export can mix that run into this one.
+    try:
+        stale = drop_tick_snapshots(config.save_path, after=world_state.tick if resumed else None)
+    except OSError as exc:
+        logger.warning("Could not remove stale tick snapshots: %s", exc)
+    else:
+        if stale:
+            print(f"{_YELLOW}Removed {stale} tick snapshot(s) from an earlier run "
+                  f"in {config.save_path}/snapshots{_RESET}")
 
     # ---- Create Event Bus ----
     event_bus = EventBus()
@@ -677,6 +696,7 @@ async def async_main() -> None:
         api_sim_state.event_bus = event_bus
         api_sim_state.chronicle = chronicle
         api_sim_state.config = config
+        api_sim_state.recording = args.record
 
         app = create_app()
 
