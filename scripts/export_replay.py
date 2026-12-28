@@ -1,31 +1,49 @@
 #!/usr/bin/env python3
-"""Export recorded simulation data into chunked format for the frontend replay engine.
+"""Export a recorded simulation as a replay package for the standalone viewer.
 
 Usage:
-    python3 scripts/export_replay.py                          # defaults
-    python3 scripts/export_replay.py --input data/simulation_state --output replay_data
-    python3 scripts/export_replay.py --chunk-size 50          # ticks per chunk
+    python3 scripts/export_replay.py --input data/<run> --output data/replay_packages/<run> \\
+        --id pilot-001 --title "Twelve agents, three models"
+    python3 scripts/export_replay.py --input data/<run> --output src/frontend/public/replay_data --format 0
 
-Input: raw simulation recordings (snapshots/, events.jsonl, chronicle.jsonl, messages.jsonl)
-Output: chunked JSON files ready for the frontend to lazy-load.
+Input: a run directory, holding simulation_state/snapshots/ and, where the run
+kept them, logs/, config.yaml, run.log and llm_calls.jsonl. The state
+directory itself is accepted too.
 
-Output structure:
-    replay_data/
-      metadata.json           # simulation info + chunk index
-      snapshots/
-        chunk_000_049.json    # world states for ticks 0-49
-        chunk_050_099.json    # etc.
-      events/
-        chunk_000_049.json    # events for ticks 0-49
-        chunk_050_099.json    # etc.
-      chronicle.json          # all chronicle entries
-      messages.json           # all messages
+Output, format 1 (the default): a package the standalone viewer reads
+(docs/replay-format.md):
+    manifest.json            what is recorded, what is derived, what is missing
+    world/tick_000000.json   one file per tick: the world and each agent as it stood
+    agents/<id>/chunk_*.json each agent's whole record, per range of ticks
+    events/tick_000000.json  one file per tick: the bus events, in order
+    conversations/agent-<id>.json
+    chronicle.json
+    checksums.json           the SHA-256 of every file, as sha256sum writes it
+
+Output, format 0 (the older layout, which the fishbowl page reads from
+replay_data/): metadata.json, snapshots/chunk_*.json, events/chunk_*.json,
+chronicle.json, messages.json.
+
+What only the operator knows is taken only from the operator: --title, --id,
+--repository-url, --upstream-url, --intervention "tick=N: what was done" and
+--limitation "what a reader should know", the last two repeatable. Everything
+else is read from the run, or derived and marked as derived, or left empty
+with the reason.
+
+The export reads the run and writes nowhere in it. It refuses to finish if
+any file it wrote holds a credential, an authentication header or a private
+address, naming the file and the place without repeating the value. A
+finding the operator has looked at and means to keep is accepted with
+--accept "<file>@<offset>", as the refusal named it, and is recorded in the
+manifest.
+
+Exit codes: 0 for a package written, 1 for anything wrong with the request
+or the run, 2 for a secret found.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 from pathlib import Path
@@ -34,248 +52,228 @@ _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from src.engine.persistence import SimulationEncoder
+from src.replay.errors import ExportError, SecretFound
+from src.replay.legacy import LegacyExportError, export_legacy
+from src.replay.package import ExportOptions, export_package, guard_output, resolve_run
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Export simulation data for frontend replay")
-    parser.add_argument(
-        "--input", "-i",
-        default="data/simulation_state",
-        help="Input directory containing snapshots/, events.jsonl, etc.",
-    )
-    parser.add_argument(
-        "--output", "-o",
-        default="src/frontend/public/replay_data",
-        help="Output directory for chunked replay data",
-    )
-    parser.add_argument(
-        "--chunk-size",
-        type=int,
-        default=50,
-        help="Number of ticks per chunk (default: 50)",
-    )
-    parser.add_argument(
-        "--name",
-        default="Civilisation Alpha",
-        help="Name for this simulation run",
-    )
-    return parser.parse_args()
+class _Parser(argparse.ArgumentParser):
+    """A usage error is a wrong request, not a secret: it exits with 1."""
 
-
-def load_snapshots(input_dir: Path) -> dict[int, dict]:
-    """Load all per-tick snapshot files, keyed by tick number."""
-    snapshots_dir = input_dir / "snapshots"
-    if not snapshots_dir.exists():
-        print(f"ERROR: No snapshots directory found at {snapshots_dir}")
-        print("Did you run the simulation with --record flag?")
+    def error(self, message: str) -> None:  # type: ignore[override]
+        self.print_usage(sys.stderr)
+        sys.stderr.write(f"{self.prog}: error: {message}\n")
         sys.exit(1)
 
-    snapshots: dict[int, dict] = {}
-    for f in sorted(snapshots_dir.glob("tick_*.json")):
-        try:
-            with open(f) as fh:
-                data = json.load(fh)
-            tick = data.get("tick", -1)
-            snapshots[tick] = data
-        except (json.JSONDecodeError, KeyError) as e:
-            print(f"WARNING: Skipping corrupt snapshot {f}: {e}")
 
-    return snapshots
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = _Parser(description="Export a recorded simulation as a replay package")
+    parser.add_argument(
+        "--input",
+        "-i",
+        default="data/simulation_state",
+        help="The run directory, or its simulation_state directory (default: data/simulation_state)",
+    )
+    parser.add_argument(
+        "--output",
+        "-o",
+        default="src/frontend/public/replay_data",
+        help="Directory to write the package into (default: src/frontend/public/replay_data)",
+    )
+    parser.add_argument(
+        "--format",
+        type=int,
+        choices=(0, 1),
+        default=1,
+        help="1: the versioned package (default); 0: the older layout the fishbowl page reads",
+    )
+    parser.add_argument("--title", help="The experiment's title, if the run does not record one")
+    parser.add_argument("--id", dest="experiment_id", help="The experiment's identifier")
+    parser.add_argument("--repository-url", help="Where the code that ran the experiment lives")
+    parser.add_argument("--upstream-url", help="The repository this one derives from, if any")
+    parser.add_argument(
+        "--intervention",
+        action="append",
+        default=[],
+        metavar='"tick=N: what was done"',
+        help="Something done to the run by hand; repeatable",
+    )
+    parser.add_argument(
+        "--limitation",
+        action="append",
+        default=[],
+        metavar='"what a reader should know"',
+        help="A known limitation of the run; repeatable",
+    )
+    parser.add_argument(
+        "--accept",
+        action="append",
+        default=[],
+        metavar='"<file>@<offset>: a note"',
+        help="A finding looked at and meant to be kept, named as the refusal named it; repeatable",
+    )
+    parser.add_argument(
+        "--agent-chunk-ticks",
+        type=int,
+        default=50,
+        help="Ticks per file in each agent's record (default: 50)",
+    )
+    parser.add_argument(
+        "--replace", action="store_true", help="Replace a package already in the output directory"
+    )
+    # The older layout's options
+    parser.add_argument(
+        "--chunk-size", type=int, default=50, help="Format 0: ticks per chunk (default: 50)"
+    )
+    parser.add_argument("--name", default="Civilisation Alpha", help="Format 0: a name for the run")
+    return parser.parse_args(argv)
 
 
-def load_jsonl(filepath: Path) -> list[dict]:
-    """Load a JSONL file (one JSON object per line)."""
-    if not filepath.exists():
-        return []
-    entries: list[dict] = []
-    with open(filepath) as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                try:
-                    entries.append(json.loads(line))
-                except json.JSONDecodeError:
-                    pass
-    return entries
+def _times(seconds: int) -> str:
+    minutes, seconds = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes:02d} min {seconds:02d} s"
 
 
-def chunk_by_tick(items: list[dict], chunk_size: int, max_tick: int) -> dict[str, list[dict]]:
-    """Group items by tick into chunks. Returns {chunk_name: [items]}."""
-    chunks: dict[str, list[dict]] = {}
-    for start in range(0, max_tick + 1, chunk_size):
-        end = min(start + chunk_size - 1, max_tick)
-        chunk_name = f"chunk_{start:03d}_{end:03d}"
-        chunk_items = [item for item in items if start <= item.get("tick", -1) <= end]
-        if chunk_items:
-            chunks[chunk_name] = chunk_items
-    return chunks
+def print_manifest_summary(manifest: dict, output: Path) -> None:
+    print()
+    print(f"Package: {output}/")
+    ticks = manifest["ticks"]["value"]
+    print(
+        f"  Ticks: {ticks['min']} to {ticks['max']} ({ticks['snapshots']} snapshots)   "
+        f"Agents: {len(manifest['viewer']['agents'])}"
+    )
+    events = manifest["files"]["events"]["value"]
+    if events:
+        print(
+            f"  Events: {events['count']} in {events['files']} tick files"
+            + (
+                f" ({events['dropped']} outside the snapshots left out)"
+                if events["dropped"]
+                else ""
+            )
+        )
+    chronicle = manifest["files"]["chronicle"]["value"]
+    print(f"  Chronicle: {chronicle['entries'] if chronicle else 0} entries")
+    running = manifest["runtime"]["running_seconds"]
+    if running["value"] is not None:
+        print(f"  Running time: {_times(running['value'])} ({running['source']})")
+    total = sum(entry["bytes"] for entry in manifest["files"]["index"]["value"])
+    print(
+        f"  Total size: {total / 1024 / 1024:.1f} MB in {len(manifest['files']['index']['value'])} files"
+    )
+    if manifest["interventions"]:
+        print("  Interventions:")
+        for entry in manifest["interventions"]:
+            where = f"tick {entry['tick']}" if entry["tick"] is not None else "no tick"
+            print(f"    {where}: {entry['what']} ({entry['source']})")
+    if manifest["anomalies"]:
+        print("  Observed in the records:")
+        for entry in manifest["anomalies"]:
+            print(
+                f"    {entry['kind']}: "
+                + ", ".join(f"{k} {v}" for k, v in entry.items() if k not in ("kind", "source"))
+            )
+    if manifest["reviewed_findings"]:
+        print("  Looked at, and kept:")
+        for entry in manifest["reviewed_findings"]:
+            print(f"    {entry['file']} ({entry['place']}): a {entry['kind']}")
+    left_out = manifest["config_keys_left_out"]["value"]
+    if left_out:
+        print(f"  Keys of config.yaml that are not parameters, left out: {', '.join(left_out)}")
+    if manifest["unavailable"]:
+        print("  Not recorded:")
+        for entry in manifest["unavailable"]:
+            print(f"    {entry['field']}: {entry['reason']}")
 
 
-def main() -> None:
-    args = parse_args()
-    input_dir = Path(args.input)
-    output_dir = Path(args.output)
-    chunk_size = args.chunk_size
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    input_dir = Path(args.input).resolve()
+    output_dir = Path(args.output).resolve()
 
     print(f"Input:  {input_dir}")
     print(f"Output: {output_dir}")
-    print(f"Chunk size: {chunk_size} ticks")
+    print(f"Format: {args.format}")
     print()
 
-    # ---- Load raw data ----
-    print("Loading snapshots...")
-    snapshots = load_snapshots(input_dir)
-    if not snapshots:
-        print("ERROR: No snapshots found. Nothing to export.")
+    if args.format == 0 and (args.accept or args.replace):
+        print(
+            "ERROR: --accept and --replace have no effect under --format 0, which writes the older "
+            "layout over whatever is there and scans nothing.",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
-    ticks = sorted(snapshots.keys())
-    min_tick = ticks[0]
-    max_tick = ticks[-1]
-    print(f"  Found {len(snapshots)} snapshots (tick {min_tick} to {max_tick})")
+    try:
+        state_dir, _run_root = resolve_run(input_dir)
+        # The older layout writes over what is there, as it always has; the
+        # run is protected all the same
+        guard_output(output_dir, input_dir, replace=None if args.format == 0 else args.replace)
+    except ExportError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        sys.exit(1)
 
-    # Get config and agent info from the last snapshot
-    last_snapshot = snapshots[max_tick]
-    agent_count = len(last_snapshot.get("agents", {}))
-    grid_width = last_snapshot.get("grid_width", 0)
-    grid_height = last_snapshot.get("grid_height", 0)
+    if args.format == 0:
+        print("Loading snapshots...")
+        try:
+            summary = export_legacy(
+                input_dir=state_dir,
+                output_dir=output_dir,
+                chunk_size=args.chunk_size,
+                name=args.name,
+            )
+        except (LegacyExportError, ExportError) as e:
+            print(f"ERROR: {e}")
+            if isinstance(e, LegacyExportError):
+                print("Did you run the simulation with --record flag?")
+            sys.exit(1)
+        print(
+            f"  Found {summary['total_ticks']} snapshots (tick {summary['min_tick']} to {summary['max_tick']})"
+        )
+        print(f"  Events: {summary['total_events']} from {summary['events_source']}")
+        print(
+            f"  Chronicle: {summary['total_chronicle_entries']} entries, messages: {summary['total_messages']}"
+        )
+        print(f"  Snapshot chunks: {', '.join(summary['snapshot_chunks']) or 'none'}")
+        print(f"  Event chunks: {', '.join(summary['event_chunks']) or 'none'}")
+        print()
+        print("Export complete!")
+        print(
+            f"  Ticks: {summary['min_tick']} to {summary['max_tick']} ({summary['total_ticks']} total)"
+        )
+        print(f"  Agents: {summary['agent_count']}")
+        print(f"  Total size: {summary['total_bytes'] / 1024 / 1024:.1f} MB")
+        print(f"  Output: {output_dir}/")
+        return
 
-    # Determine log directory — may be same as input_dir or a sibling "logs" dir
-    # Check input_dir first, then common alternatives
-    def find_log_file(name: str) -> Path:
-        """Search for a log file in input_dir, then data/logs, then parent/logs."""
-        candidates = [
-            input_dir / name,
-            input_dir.parent / "logs" / name,
-            Path("data/logs") / name,
-        ]
-        for c in candidates:
-            if c.exists():
-                return c
-        return input_dir / name  # default (will return empty list via load_jsonl)
-
-    print("Loading events...")
-    # Prefer bus_events.jsonl (rich bus events with reasoning, observations, etc.)
-    # Fall back to events.jsonl (basic agent-level triggers) if bus events not available
-    bus_events_path = find_log_file("bus_events.jsonl")
-    if bus_events_path.exists():
-        events = load_jsonl(bus_events_path)
-        print(f"  Found {len(events)} bus events (rich data) from {bus_events_path}")
-    else:
-        events_path = find_log_file("events.jsonl")
-        events = load_jsonl(events_path)
-        print(f"  Found {len(events)} events (basic) from {events_path}")
-        if events:
-            print("  TIP: Re-run simulation to generate bus_events.jsonl for richer replay data")
-
-    print("Loading chronicle...")
-    chronicle_path = find_log_file("chronicle.jsonl")
-    chronicle = load_jsonl(chronicle_path)
-    print(f"  Found {len(chronicle)} chronicle entries from {chronicle_path}")
-
-    print("Loading messages...")
-    messages_path = find_log_file("messages.jsonl")
-    messages = load_jsonl(messages_path)
-    print(f"  Found {len(messages)} messages")
-    print()
-
-    # ---- Create output directories ----
-    (output_dir / "snapshots").mkdir(parents=True, exist_ok=True)
-    (output_dir / "events").mkdir(parents=True, exist_ok=True)
-
-    # ---- Chunk and write snapshots ----
-    print("Writing snapshot chunks...")
-    snapshot_chunks: list[dict] = []
-    for start in range(min_tick, max_tick + 1, chunk_size):
-        end = min(start + chunk_size - 1, max_tick)
-        chunk_name = f"chunk_{start:03d}_{end:03d}"
-
-        # Collect snapshots in this range
-        chunk_data: dict[str, dict] = {}
-        for tick in range(start, end + 1):
-            if tick in snapshots:
-                chunk_data[str(tick)] = snapshots[tick]
-
-        if chunk_data:
-            chunk_path = output_dir / "snapshots" / f"{chunk_name}.json"
-            with open(chunk_path, "w") as f:
-                json.dump(chunk_data, f, separators=(",", ":"))
-            size_kb = chunk_path.stat().st_size / 1024
-            print(f"  {chunk_name}: {len(chunk_data)} snapshots ({size_kb:.0f} KB)")
-            snapshot_chunks.append({
-                "name": chunk_name,
-                "start_tick": start,
-                "end_tick": end,
-                "snapshot_count": len(chunk_data),
-                "file": f"snapshots/{chunk_name}.json",
-            })
-
-    # ---- Chunk and write events ----
-    print("Writing event chunks...")
-    event_chunks: list[dict] = []
-    for start in range(min_tick, max_tick + 1, chunk_size):
-        end = min(start + chunk_size - 1, max_tick)
-        chunk_name = f"chunk_{start:03d}_{end:03d}"
-
-        chunk_events = [e for e in events if start <= e.get("tick", -1) <= end]
-        if chunk_events:
-            chunk_path = output_dir / "events" / f"{chunk_name}.json"
-            with open(chunk_path, "w") as f:
-                json.dump(chunk_events, f, separators=(",", ":"))
-            size_kb = chunk_path.stat().st_size / 1024
-            print(f"  {chunk_name}: {len(chunk_events)} events ({size_kb:.0f} KB)")
-            event_chunks.append({
-                "name": chunk_name,
-                "start_tick": start,
-                "end_tick": end,
-                "event_count": len(chunk_events),
-                "file": f"events/{chunk_name}.json",
-            })
-
-    # ---- Write chronicle and messages ----
-    print("Writing chronicle...")
-    with open(output_dir / "chronicle.json", "w") as f:
-        json.dump(chronicle, f, separators=(",", ":"))
-
-    print("Writing messages...")
-    with open(output_dir / "messages.json", "w") as f:
-        json.dump(messages, f, separators=(",", ":"))
-
-    # ---- Write metadata ----
-    print("Writing metadata...")
-    metadata = {
-        "name": args.name,
-        "min_tick": min_tick,
-        "max_tick": max_tick,
-        "total_ticks": max_tick - min_tick + 1,
-        "agent_count": agent_count,
-        "grid_width": grid_width,
-        "grid_height": grid_height,
-        "total_events": len(events),
-        "total_messages": len(messages),
-        "total_chronicle_entries": len(chronicle),
-        "chunk_size": chunk_size,
-        "snapshot_chunks": snapshot_chunks,
-        "event_chunks": event_chunks,
-    }
-
-    with open(output_dir / "metadata.json", "w") as f:
-        json.dump(metadata, f, indent=2)
-
-    # ---- Summary ----
-    total_size = sum(
-        f.stat().st_size for f in output_dir.rglob("*.json")
-    )
-    print()
-    print(f"Export complete!")
-    print(f"  Ticks: {min_tick} to {max_tick} ({max_tick - min_tick + 1} total)")
-    print(f"  Agents: {agent_count}")
-    print(f"  Events: {len(events)}")
-    print(f"  Messages: {len(messages)}")
-    print(f"  Chronicle: {len(chronicle)} entries")
-    print(f"  Total size: {total_size / 1024 / 1024:.1f} MB")
-    print(f"  Output: {output_dir}/")
+    try:
+        manifest = export_package(
+            input_dir,
+            output_dir,
+            ExportOptions(
+                title=args.title,
+                experiment_id=args.experiment_id,
+                repository_url=args.repository_url,
+                upstream_url=args.upstream_url,
+                interventions=args.intervention,
+                limitations=args.limitation,
+                agent_chunk_ticks=args.agent_chunk_ticks,
+                replace=args.replace,
+                accept=args.accept,
+            ),
+        )
+    except SecretFound as e:
+        print(f"REFUSED: {e}", file=sys.stderr)
+        print(
+            'To keep a finding you have looked at, pass --accept "<file>@<offset>: a note".',
+            file=sys.stderr,
+        )
+        sys.exit(2)
+    except ExportError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        sys.exit(1)
+    print_manifest_summary(manifest, output_dir)
 
 
 if __name__ == "__main__":

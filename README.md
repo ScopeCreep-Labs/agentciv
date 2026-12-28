@@ -123,8 +123,12 @@ python3 scripts/run.py --ticks 200
 # Process simulation data into stats and replay format
 python3 scripts/process_data.py
 
-# Or use the replay export directly
-python3 scripts/export_replay.py
+# Or use the replay export directly (the older layout, which the fishbowl page reads)
+python3 scripts/export_replay.py --format 0
+
+# Export a recorded run as a versioned replay package for the standalone viewer
+# (docs/replay-format.md): what is recorded, derived or missing, said for every field
+python3 scripts/export_replay.py --input data/<run> --output data/replay_packages/<run> --id <id>
 
 # Launch the fishbowl viewer
 cd src/frontend
