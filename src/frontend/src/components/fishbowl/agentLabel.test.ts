@@ -1,10 +1,9 @@
 /**
- * Tests for an agent's label. Run with `npm test` from src/frontend: Node runs
- * these files as they are, with the types taken out.
+ * Tests for an agent's label. Run with `npm test` from src/frontend (vitest).
  */
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import type { AgentSummary } from "../../types";
 import { agentLabel } from "./agentLabel.ts";
 

@@ -1,10 +1,9 @@
 /**
- * Tests for saying an action in words. Run with `npm test` from src/frontend:
- * Node runs these files as they are, with the types taken out.
+ * Tests for saying an action in words. Run with `npm test` from src/frontend (vitest).
  */
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "vitest";
 import type { ActionSchema } from "../../types";
 import { describeAction } from "./describeAction.ts";
 
