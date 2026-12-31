@@ -71,15 +71,46 @@ export async function renderForTest(element: ReactElement): Promise<Rendered> {
   return rendered;
 }
 
-/** What jsdom has no implementation of: observers that never fire. */
-export function stubObservers(): void {
-  class Observer {
-    observe(): void {}
+/** What jsdom has no implementation of: observers that fire only when a test says so. */
+export interface StubbedObservers {
+  /** Tell every live intersection observer whether its element is on screen. */
+  seen: (isIntersecting: boolean) => void;
+  /** Tell every live resize observer that its element was sized (as a 400 by 400 one). */
+  resize: () => void;
+}
+
+export function stubObservers(): StubbedObservers {
+  const intersections = new Set<(entries: { isIntersecting: boolean }[]) => void>();
+  const resizes = new Set<(entries: unknown[]) => void>();
+  class ResizeObserver {
+    constructor(private callback: (entries: unknown[]) => void) {}
+    observe(): void {
+      resizes.add(this.callback);
+      this.callback([{ contentRect: { width: 400, height: 400 } }]);
+    }
     unobserve(): void {}
-    disconnect(): void {}
+    disconnect(): void {
+      resizes.delete(this.callback);
+    }
   }
-  (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = Observer;
-  (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = Observer;
+  class IntersectionObserver {
+    constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe(): void {
+      intersections.add(this.callback);
+    }
+    unobserve(): void {}
+    disconnect(): void {
+      intersections.delete(this.callback);
+    }
+  }
+  (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = ResizeObserver;
+  (globalThis as unknown as { IntersectionObserver: unknown }).IntersectionObserver = IntersectionObserver;
+  // jsdom draws nothing on a canvas, and says so on every frame: said once here instead
+  Object.defineProperty(HTMLCanvasElement.prototype, "getContext", { value: () => null, configurable: true });
+  return {
+    seen: (isIntersecting) => intersections.forEach((callback) => callback([{ isIntersecting }])),
+    resize: () => resizes.forEach((callback) => callback([{ contentRect: { width: 400, height: 400 } }])),
+  };
 }
 
 export function buttonNamed(container: HTMLElement, name: string): HTMLButtonElement {

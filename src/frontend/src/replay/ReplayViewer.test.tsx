@@ -166,6 +166,47 @@ test("in a replay a milestone is celebrated as its tick arrives in play, not whe
   expect(overlay(later.container)).toBeNull();
 });
 
+test("a thought or a message cut short in the feed opens whole, as recorded, and closes again", async () => {
+  const files = package_v1();
+  const longThought = "T".repeat(300) + "<b>as written</b>";
+  const longMessage = "M".repeat(150);
+  files["events/tick_000002.json"] = [
+    { type: "reasoning_step", tick: 2, timestamp: 3, agent_id: 0, data: { step: 0, response: longThought } },
+    { type: "message_sent", tick: 2, timestamp: 4, agent_id: 1, data: { receiver_id: 0, content: longMessage } },
+  ];
+  const source = await open(files);
+  const rendered = await mount(<ReplayViewer source={source} initial={{ tick: 2 }} />);
+  await rendered.wait(() => rendered.text().includes("TTT"), "the feed");
+  const toggles = () => [...rendered.container.querySelectorAll("button")].filter((b) => /^(Show whole|Show less)$/.test(b.textContent ?? ""));
+  expect(toggles()).toHaveLength(2);
+  expect(rendered.text()).not.toContain(longThought);
+  expect(rendered.text()).toContain("...");
+  await rendered.click(toggles()[0]);
+  await rendered.wait(() => rendered.text().includes(longThought), "the whole thought");
+  expect(toggles()[0].textContent).toBe("Show less");
+  expect(toggles()[0].getAttribute("aria-expanded")).toBe("true");
+  await rendered.click(toggles()[0]);
+  await rendered.wait(() => !rendered.text().includes(longThought), "cut short again");
+  await rendered.click(toggles()[1]);
+  await rendered.wait(() => rendered.text().includes(longMessage), "the whole message");
+  // Both open at once, each its own
+  await rendered.click(toggles()[0]);
+  await rendered.wait(() => rendered.text().includes(longThought) && rendered.text().includes(longMessage), "both whole");
+  expect(toggles().every((b) => b.textContent === "Show less")).toBe(true);
+  expect(rendered.container.querySelector("b")).toBeNull();
+  // Each button names the text it opens
+  const controls = toggles().map((b) => b.getAttribute("aria-controls"));
+  expect(new Set(controls).size).toBe(2);
+  expect(controls.every((id) => rendered.container.querySelector(`[id="${id}"]`) !== null)).toBe(true);
+  // An entry gone from the feed and gathered again is closed, as the record is met afresh
+  const timeline = () => rendered.container.querySelector('[aria-label="Timeline"]') as Element;
+  await rendered.press(timeline(), "Home");
+  await rendered.wait(() => tickShown(rendered.container) === "0", "tick 0");
+  await rendered.press(timeline(), "End");
+  await rendered.wait(() => tickShown(rendered.container) === "2" && toggles().length === 2, "tick 2 again");
+  expect(toggles().every((b) => b.textContent === "Show whole")).toBe(true);
+});
+
 test("a source given is mounted once, and the page is told of the view once", async () => {
   const views: { tick?: number | null }[] = [];
   const rendered = await mount(<ReplayViewer source={await open(package_v1())} initial={{ tick: 0 }} onViewChange={(v) => views.push(v)} />);

@@ -19,6 +19,7 @@ import {
   useState,
   useMemo,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useSimulation } from "../../simulation/context";
 import { useAnimation } from "../../hooks/useAnimation";
@@ -216,6 +217,7 @@ export default function WorldCanvas() {
     feedEvents,
     tickInterval,
     replayInfo,
+    currentTick,
   } = useSimulation();
 
   // ----- Camera state (zoom + pan) -----------------------------------------
@@ -229,6 +231,7 @@ export default function WorldCanvas() {
     dragStartY: 0,
     dragStartOffX: 0,
     dragStartOffY: 0,
+    pointerId: null as number | null,
   });
 
   // ----- Animation ephemeral state -----------------------------------------
@@ -238,6 +241,26 @@ export default function WorldCanvas() {
   const prevPositionsRef = useRef<Map<number, AgentPrevPos>>(new Map());
   const newAgentsRef = useRef<Map<number, number>>(new Map()); // agentId -> arrivalTime
   const animProgressRef = useRef(0);
+  // Until when something is in motion besides the glide: the canvas keeps
+  // drawing until then, and after that waits for the next tick or the pointer
+  const MOTION = { line: 2000, build: 500, bubble: 4500, arrival: 1000, pointer: 250 };
+  const motionUntilRef = useRef(0);
+  // The loop's wake, set once the hook below has given it
+  const wakeRef = useRef<() => void>(() => undefined);
+  // The canvas's own state, where a test can read it: the camera, whether a
+  // drag is under way, and how many lines, bubbles and builds are in motion
+  const describe = useCallback(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const cam = cameraRef.current;
+    container.dataset.camera = JSON.stringify({ zoom: cam.zoom, offsetX: cam.offsetX, offsetY: cam.offsetY });
+    container.dataset.dragging = String(cam.dragging);
+    container.dataset.motion = String(commLinesRef.current.length + thoughtBubblesRef.current.length + buildAnimsRef.current.length);
+  }, []);
+  const moving = useCallback((forMs: number) => {
+    motionUntilRef.current = Math.max(motionUntilRef.current, performance.now() + forMs);
+    wakeRef.current();
+  }, []);
 
   // Where an agent is drawn: gliding from its tile on the previous tick to the
   // one on this. The hit-test uses the same point, so a click lands on an agent
@@ -277,12 +300,20 @@ export default function WorldCanvas() {
       for (const a of worldState.agents) {
         if (!prevIds.has(a.id)) {
           newAgentsRef.current.set(a.id, now);
+          moving(MOTION.arrival);
         }
+      }
+      // A seek leaves the lines, bubbles and builds of the tick it left behind
+      if (worldState.tick - lastTickRef.current !== 1) {
+        commLinesRef.current = [];
+        buildAnimsRef.current = [];
+        thoughtBubblesRef.current = [];
+        describe();
       }
     }
 
     lastTickRef.current = worldState.tick;
-  }, [worldState, prevWorldState]);
+  }, [worldState, prevWorldState, moving, describe]);
 
   // ----- Precomputed tile colour cache (avoids ~150K RGB ops/frame) ---------
   const tileColorCache = useMemo(() => {
@@ -304,15 +335,17 @@ export default function WorldCanvas() {
   }, [worldState]);
 
   // ----- Process feed events for communication lines & build anims ---------
-  const lastFeedLenRef = useRef(0);
+  // What is new is what came after the event seen last, by its id, which a
+  // seek's rebuilt feed keeps; in a replay only the tick shown's events are
+  // drawn, since a seek gathers earlier ticks' and they are not news
+  const lastFeedIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (feedEvents.length <= lastFeedLenRef.current) {
-      lastFeedLenRef.current = feedEvents.length;
-      return;
-    }
-
-    const newEvents = feedEvents.slice(lastFeedLenRef.current);
-    lastFeedLenRef.current = feedEvents.length;
+    const seen = lastFeedIdRef.current;
+    const after = seen === null ? -1 : feedEvents.findIndex((ev) => ev.feedId === seen);
+    const fresh = feedEvents.slice(after + 1).filter((ev) => !replayInfo || ev.tick === currentTick);
+    if (feedEvents.length > 0) lastFeedIdRef.current = feedEvents[feedEvents.length - 1].feedId;
+    const newEvents = fresh;
+    if (newEvents.length === 0) return;
     const now = performance.now();
 
     for (const ev of newEvents) {
@@ -335,6 +368,7 @@ export default function WorldCanvas() {
               broadcast: receiver == null,
             };
             commLinesRef.current.push(line);
+            moving(MOTION.line);
           }
         }
       }
@@ -349,6 +383,7 @@ export default function WorldCanvas() {
           customName: (ev.data.custom_name as string) ?? null,
           composedFrom: (ev.data.composed_from as string[]) ?? null,
         });
+        moving(MOTION.build);
       }
 
       // Thought bubbles from reasoning and messages
@@ -368,6 +403,7 @@ export default function WorldCanvas() {
             startTime: now,
             isMessage: false,
           });
+          moving(MOTION.bubble);
         }
       }
       if (ev.type === BusEventType.MESSAGE_SENT && ev.agent_id != null) {
@@ -386,6 +422,7 @@ export default function WorldCanvas() {
             startTime: now,
             isMessage: true,
           });
+          moving(MOTION.bubble);
         }
       }
 
@@ -393,9 +430,12 @@ export default function WorldCanvas() {
       if (thoughtBubblesRef.current.length > 30) {
         thoughtBubblesRef.current = thoughtBubblesRef.current.slice(-30);
       }
+      describe();
     }
-  }, [feedEvents, worldState]);
+  }, [feedEvents, worldState, replayInfo, currentTick, moving, describe]);
 
+  // Whether the user has moved the view: until then the world is fitted again whenever the canvas is sized
+  const userMovedRef = useRef(false);
   // ----- Resize canvas to fill container -----------------------------------
   useEffect(() => {
     const container = containerRef.current;
@@ -410,6 +450,14 @@ export default function WorldCanvas() {
       canvas.height = h * dpr;
       canvas.style.width = `${w}px`;
       canvas.style.height = `${h}px`;
+      // Sizing the canvas clears it: the map is drawn again, and the world
+      // fitted to the new size while the user has not moved the view, or
+      // fitted for the first time if the canvas had no size before
+      if (gridRef.current && (!fittedRef.current || !userMovedRef.current)) {
+        fittedRef.current = fitCamera(canvas, cameraRef.current, gridRef.current.width, gridRef.current.height);
+        describe();
+      }
+      wakeRef.current();
     });
     ro.observe(container);
     return () => ro.disconnect();
@@ -417,36 +465,29 @@ export default function WorldCanvas() {
 
   // ----- Fit camera when first world state arrives -------------------------
   const fittedRef = useRef(false);
+  const gridRef = useRef<{ width: number; height: number } | null>(null);
   useEffect(() => {
-    if (!worldState || fittedRef.current) return;
+    if (!worldState) return;
+    gridRef.current = { width: worldState.grid_width, height: worldState.grid_height };
     const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const dpr = window.devicePixelRatio || 1;
-    const cw = canvas.width / dpr;
-    const ch = canvas.height / dpr;
-    if (cw === 0 || ch === 0) return;
-
-    const gw = worldState.grid_width;
-    const gh = worldState.grid_height;
-
-    // Calculate zoom to fit grid with some padding
-    const padding = 40;
-    const zoomX = (cw - padding * 2) / (gw * 24);
-    const zoomY = (ch - padding * 2) / (gh * 24);
-    const zoom = Math.min(zoomX, zoomY, 3);
-
-    const cam = cameraRef.current;
-    cam.zoom = zoom;
-    cam.offsetX = (cw - gw * 24 * zoom) / 2;
-    cam.offsetY = (ch - gh * 24 * zoom) / 2;
-    fittedRef.current = true;
-  }, [worldState]);
+    // Fitted when the canvas has a size, which an embed mounted hidden may not have yet: the sizing fits it then
+    if (canvas && !fittedRef.current) {
+      fittedRef.current = fitCamera(canvas, cameraRef.current, worldState.grid_width, worldState.grid_height);
+      describe();
+    }
+  }, [worldState, describe]);
 
   // ----- Main render callback ----------------------------------------------
   const render = useCallback(
     (progress: number) => {
       animProgressRef.current = progress;
+      // What has expired is dropped, so nothing accumulates over a long replay,
+      // and what is in motion is what is on the canvas
+      const expiry = performance.now();
+      commLinesRef.current = commLinesRef.current.filter((line) => expiry - line.startTime <= MOTION.line);
+      buildAnimsRef.current = buildAnimsRef.current.filter((build) => expiry - build.startTime <= MOTION.build);
+      thoughtBubblesRef.current = thoughtBubblesRef.current.filter((bubble) => expiry - bubble.startTime <= MOTION.bubble);
+      describe();
       const canvas = canvasRef.current;
       if (!canvas) return;
       const ctx = canvas.getContext("2d");
@@ -770,11 +811,7 @@ export default function WorldCanvas() {
       commLinesRef.current = activeLines;
 
       // ===== Layer 5.5: Thought Bubbles ================================
-      const BUBBLE_DURATION = 4500;
       // GC expired bubbles
-      thoughtBubblesRef.current = thoughtBubblesRef.current.filter(
-        (b) => now - b.startTime <= BUBBLE_DURATION,
-      );
 
       if (zoom >= 0.7) {
         const shownAgents = new Set<number>();
@@ -878,11 +915,21 @@ export default function WorldCanvas() {
         drawTooltip(ctx, hoveredAgent, cx, cy, cw, ch);
       }
     },
-    [worldState, selectedAgentId, selectedTile, hoveredAgent, tickInterval, drawnAgentCentre],
+    [worldState, selectedAgentId, selectedTile, hoveredAgent, tickInterval, drawnAgentCentre, describe],
   );
 
   // ----- Drive animation loop ----------------------------------------------
-  const { resetProgress } = useAnimation(render, tickInterval);
+  const { resetProgress, wake } = useAnimation(render, tickInterval, {
+    busy: () => performance.now() < motionUntilRef.current,
+    element: containerRef,
+  });
+  wakeRef.current = wake;
+  // Whatever the frame reads changed while the canvas waited is drawn at
+  // once: a selection made away from the map, or in a live run the world
+  // refreshed within a tick, as agents move several times inside one
+  useEffect(() => {
+    wake();
+  }, [wake, render]);
 
   // Reset on new tick
   const tickRef = useRef(0);
@@ -944,51 +991,87 @@ export default function WorldCanvas() {
     [worldState],
   );
 
-  const handleMouseDown = useCallback((e: ReactMouseEvent) => {
-    const cam = cameraRef.current;
-    cam.dragging = true;
-    cam.dragStartX = e.clientX;
-    cam.dragStartY = e.clientY;
-    cam.dragStartOffX = cam.offsetX;
-    cam.dragStartOffY = cam.offsetY;
-  }, []);
-
-  const handleMouseMove = useCallback(
-    (e: ReactMouseEvent) => {
+  // Pointer events serve a mouse, a pen and a finger alike: the canvas takes
+  // the pointer's capture on a press, so a drag keeps panning when the finger
+  // leaves it, and a release anywhere ends it. A press that moves less than a
+  // few pixels is a tap, which selects.
+  const handlePointerDown = useCallback(
+    (e: ReactPointerEvent) => {
+      // One pointer at a time: a second finger lands on nothing
+      if (!e.isPrimary) return;
       const cam = cameraRef.current;
+      cam.dragging = true;
+      cam.dragStartX = e.clientX;
+      cam.dragStartY = e.clientY;
+      cam.dragStartOffX = cam.offsetX;
+      cam.dragStartOffY = cam.offsetY;
+      cam.pointerId = e.pointerId;
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // A pointer that is already gone: the drag ends at the canvas's edge as before
+      }
+      describe();
+      moving(MOTION.pointer);
+    },
+    [moving, describe],
+  );
+
+  const handlePointerMove = useCallback(
+    (e: ReactPointerEvent) => {
+      if (!e.isPrimary) return;
+      const cam = cameraRef.current;
+      moving(MOTION.pointer);
+      if (cam.dragging && e.buttons === 0) {
+        // Released outside the window, or the window lost focus: no drag is under way
+        cam.dragging = false;
+        describe();
+      }
       if (cam.dragging) {
         cam.offsetX = cam.dragStartOffX + (e.clientX - cam.dragStartX);
         cam.offsetY = cam.dragStartOffY + (e.clientY - cam.dragStartY);
         setHoveredAgent(null);
         setOverStructure(false);
+        // A tap's jitter is not a move of the view: only a drag past the tap's threshold is
+        if (Math.abs(e.clientX - cam.dragStartX) > 3 || Math.abs(e.clientY - cam.dragStartY) > 3) userMovedRef.current = true;
+        describe();
         return;
       }
 
-      // Hover detection: an agent first, then a tile with a structure
+      // Hover detection, for a pointer that hovers (a mouse or a pen, not a
+      // finger): an agent first, then a tile with a structure
       const pos = getWorldPos(e.clientX, e.clientY);
       if (!pos) return;
-      const agent = findAgentAt(pos.worldX, pos.worldY);
+      const agent = e.pointerType !== "touch" ? findAgentAt(pos.worldX, pos.worldY) : null;
       setHoveredAgent(agent);
       if (agent) {
         hoverPosRef.current = { cx: pos.screenX, cy: pos.screenY };
       } else {
         hoverPosRef.current = null;
       }
-      setOverStructure(!agent && findStructureTileAt(pos.worldX, pos.worldY) !== null);
+      setOverStructure(agent == null && findStructureTileAt(pos.worldX, pos.worldY) !== null);
     },
-    [getWorldPos, findAgentAt, findStructureTileAt],
+    [getWorldPos, findAgentAt, findStructureTileAt, moving, describe],
   );
 
-  const handleMouseUp = useCallback(
-    (e: ReactMouseEvent) => {
+  const handlePointerUp = useCallback(
+    (e: ReactPointerEvent) => {
+      if (!e.isPrimary) return;
       const cam = cameraRef.current;
+      // A release that ends no drag of ours is no tap either
+      if (!cam.dragging) return;
       const wasDrag =
         Math.abs(e.clientX - cam.dragStartX) > 3 ||
         Math.abs(e.clientY - cam.dragStartY) > 3;
       cam.dragging = false;
+      try {
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+      } catch {
+        // A pointer the canvas never held, or that is already gone
+      }
 
       if (!wasDrag) {
-        // Click: an agent if one is under the pointer, else the tile's structures
+        // Tap: an agent if one is under the pointer, else the tile's structures
         const pos = getWorldPos(e.clientX, e.clientY);
         if (pos) {
           const agent = findAgentAt(pos.worldX, pos.worldY);
@@ -997,9 +1080,15 @@ export default function WorldCanvas() {
           selectTile(tile ? tile.position : null);
         }
       }
+      describe();
     },
-    [getWorldPos, findAgentAt, findStructureTileAt, selectAgent, selectTile],
+    [getWorldPos, findAgentAt, findStructureTileAt, selectAgent, selectTile, describe],
   );
+
+  const endDrag = useCallback(() => {
+    cameraRef.current.dragging = false;
+    describe();
+  }, [describe]);
 
   const handleWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault();
@@ -1018,7 +1107,9 @@ export default function WorldCanvas() {
     cam.offsetX = mx - (mx - cam.offsetX) * (newZoom / cam.zoom);
     cam.offsetY = my - (my - cam.offsetY) * (newZoom / cam.zoom);
     cam.zoom = newZoom;
-  }, []);
+    userMovedRef.current = true;
+    describe();
+  }, [describe]);
 
   const handleDoubleClick = useCallback(
     (e: ReactMouseEvent) => {
@@ -1034,8 +1125,42 @@ export default function WorldCanvas() {
       cam.offsetX = mx - (mx - cam.offsetX) * (newZoom / cam.zoom);
       cam.offsetY = my - (my - cam.offsetY) * (newZoom / cam.zoom);
       cam.zoom = newZoom;
+      userMovedRef.current = true;
+      describe();
+      moving(MOTION.pointer);
     },
-    [],
+    [moving, describe],
+  );
+
+  // Zoom by buttons, for fingers and for anyone who has no wheel: about the
+  // centre of what is shown, within the same bounds as the wheel
+  const zoomBy = useCallback(
+    (factor: number) => {
+      const cam = cameraRef.current;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const mx = rect.width / 2;
+      const my = rect.height / 2;
+      if (factor === 0) {
+        // Back to the fitted view; with nothing fitted yet there is nothing to go back to
+        if (fittedRef.current && gridRef.current) {
+          fitCamera(canvas, cam, gridRef.current.width, gridRef.current.height);
+          userMovedRef.current = false;
+          describe();
+          moving(MOTION.pointer);
+        }
+        return;
+      }
+      const newZoom = Math.max(0.3, Math.min(10, cam.zoom * factor));
+      cam.offsetX = mx - (mx - cam.offsetX) * (newZoom / cam.zoom);
+      cam.offsetY = my - (my - cam.offsetY) * (newZoom / cam.zoom);
+      cam.zoom = newZoom;
+      userMovedRef.current = true;
+      describe();
+      moving(MOTION.pointer);
+    },
+    [moving, describe],
   );
 
   // Welcome hint — auto-dismiss after 8s or on any interaction
@@ -1051,17 +1176,40 @@ export default function WorldCanvas() {
     <div ref={containerRef} className="relative h-full w-full overflow-hidden" style={{ cursor: hoveredAgent || overStructure ? "pointer" : "grab" }}>
       <canvas
         ref={canvasRef}
-        onMouseDown={(e) => { setHintDismissed(true); handleMouseDown(e); }}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={() => {
+        onPointerDown={(e) => { setHintDismissed(true); handlePointerDown(e); }}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={endDrag}
+        onPointerLeave={() => {
           cameraRef.current.dragging = false;
           setHoveredAgent(null);
+          describe();
         }}
-        onWheel={(e) => { setHintDismissed(true); handleWheel(e); }}
+        onWheel={(e) => { setHintDismissed(true); handleWheel(e); moving(MOTION.pointer); }}
         onDoubleClick={handleDoubleClick}
         className="block h-full w-full"
+        style={{ touchAction: "none" }}
       />
+
+      {/* Zoom buttons (top-right): for fingers, and for anyone without a wheel */}
+      <div className="absolute top-3 right-3 z-10 flex flex-col gap-1">
+        {[
+          ["Zoom in", "+", 1.5],
+          ["Zoom out", "\u2212", 1 / 1.5],
+          ["Fit to view", "\u2936", 0],
+        ].map(([label, glyph, factor]) => (
+          <button
+            key={label as string}
+            onClick={() => zoomBy(factor as number)}
+            className="flex h-8 w-8 items-center justify-center rounded-md text-base font-semibold shadow-sm transition-colors hover:bg-[#F3EDE0]"
+            style={{ background: "rgba(255, 250, 240, 0.92)", color: C.ink, border: `1px solid ${C.border}` }}
+            aria-label={label as string}
+            title={label as string}
+          >
+            {glyph}
+          </button>
+        ))}
+      </div>
 
       {/* Compact inline legend (bottom-left) */}
       <div
@@ -1337,6 +1485,20 @@ function roundRect(
   ctx.lineTo(x, y + r);
   ctx.arcTo(x, y, x + r, y, r);
   ctx.closePath();
+}
+
+/** Fit the whole world in the canvas with a margin; false while the canvas has no size. */
+function fitCamera(canvas: HTMLCanvasElement, cam: { zoom: number; offsetX: number; offsetY: number }, gw: number, gh: number): boolean {
+  const dpr = window.devicePixelRatio || 1;
+  const cw = canvas.width / dpr;
+  const ch = canvas.height / dpr;
+  if (cw === 0 || ch === 0) return false;
+  const padding = 40;
+  const zoom = Math.min((cw - padding * 2) / (gw * 24), (ch - padding * 2) / (gh * 24), 3);
+  cam.zoom = zoom;
+  cam.offsetX = (cw - gw * 24 * zoom) / 2;
+  cam.offsetY = (ch - gh * 24 * zoom) / 2;
+  return true;
 }
 
 function easeOutBack(t: number): number {

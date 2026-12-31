@@ -6,7 +6,7 @@
  * Clicking an agent ID selects it on the canvas + opens Inspector.
  */
 
-import { useState, useRef, useEffect, useCallback } from "react";
+import { useState, useRef, useEffect, useCallback, useId } from "react";
 import { useSimulation, type FeedEvent } from "../../simulation/context";
 import type { FeedFilter } from "../../replay/params";
 import { BusEventType } from "../../types";
@@ -16,6 +16,10 @@ import { BusEventType } from "../../types";
 // ---------------------------------------------------------------------------
 
 type EventCategory = "reasoning" | "conversation" | "building" | "watcher";
+
+/** How much of a thought or a message the feed shows before it is cut short. */
+export const THOUGHT_CHARS = 200;
+export const MESSAGE_CHARS = 120;
 
 function categorise(type: string): EventCategory {
   switch (type) {
@@ -83,7 +87,14 @@ const CATEGORY_STYLES: Record<
 // Format event into display text
 // ---------------------------------------------------------------------------
 
-function formatEvent(ev: FeedEvent): { primary: string; secondary?: string } {
+/** An event as a line or two of the feed; `cut` says a thought or message was cut short, and `whole` asks for all of it. */
+export interface FeedLine {
+  primary: string;
+  secondary?: string;
+  cut?: boolean;
+}
+
+function formatEvent(ev: FeedEvent, whole = false): FeedLine {
   const d = ev.data;
   const agentPrefix = ev.agent_id != null ? `Agent ${ev.agent_id}` : "";
 
@@ -91,9 +102,12 @@ function formatEvent(ev: FeedEvent): { primary: string; secondary?: string } {
     case BusEventType.REASONING_STEP: {
       // The agentic loop emits the agent's full inner monologue in data.response
       const thought = (d.response as string) ?? (d.summary as string) ?? (d.reasoning as string) ?? "thinking...";
-      const truncatedThought = thought.length > 200 ? thought.slice(0, 197) + "..." : thought;
+      // Cut short in the feed, and openable whole, as recorded
+      const cut = thought.length > THOUGHT_CHARS;
+      const shown = cut && !whole ? thought.slice(0, THOUGHT_CHARS - 3) + "..." : thought;
       return {
-        primary: `${agentPrefix}: ${truncatedThought}`,
+        primary: `${agentPrefix}: ${shown}`,
+        cut,
       };
     }
     case BusEventType.GOAL_SET:
@@ -115,8 +129,9 @@ function formatEvent(ev: FeedEvent): { primary: string; secondary?: string } {
     case BusEventType.MESSAGE_SENT: {
       const receiver = d.receiver_id != null ? `Agent ${d.receiver_id}` : "all";
       const content = (d.content as string) ?? (d.message as string) ?? "";
-      const truncated = content.length > 120 ? content.slice(0, 117) + "..." : content;
-      return { primary: `${agentPrefix} \u2192 ${receiver}: ${truncated}` };
+      const cut = content.length > MESSAGE_CHARS;
+      const shown = cut && !whole ? content.slice(0, MESSAGE_CHARS - 3) + "..." : content;
+      return { primary: `${agentPrefix} \u2192 ${receiver}: ${shown}`, cut };
     }
     case BusEventType.MESSAGE_RECEIVED:
       return { primary: `${agentPrefix} received message` };
@@ -188,6 +203,24 @@ export interface LiveFeedProps {
 
 export default function LiveFeed({ initialFilter = "all", onFilterChange }: LiveFeedProps) {
   const { feedEvents, selectAgent } = useSimulation();
+
+  // The entries opened whole, by event; one gone from the feed is forgotten
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    setOpen((prev) => {
+      const kept = new Set(feedEvents.map((ev) => ev.feedId));
+      const next = new Set([...prev].filter((id) => kept.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [feedEvents]);
+  const wholeId = useId();
+  const toggleOpen = (id: string) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   // Filter state
   const [filters, setFilters] = useState<Filters>(filtersOf(initialFilter));
@@ -284,7 +317,20 @@ export default function LiveFeed({ initialFilter = "all", onFilterChange }: Live
         {filtered.map((ev) => {
           const cat = categorise(ev.type);
           const style = CATEGORY_STYLES[cat];
-          const { primary, secondary } = formatEvent(ev);
+          const isWhole = open.has(ev.feedId);
+          const { primary, secondary, cut } = formatEvent(ev, isWhole);
+          const openWhole = cut ? (
+            <button
+              onClick={() => toggleOpen(ev.feedId)}
+              className="mt-0.5 min-h-6 py-1 text-xs font-medium underline-offset-2 hover:underline"
+              style={{ color: "#5C5648" }}
+              aria-expanded={isWhole}
+              aria-controls={`${wholeId}-${ev.feedId}`}
+              aria-label={isWhole ? "Show less" : "Show whole"}
+            >
+              {isWhole ? "Show less" : "Show whole"}
+            </button>
+          ) : null;
           const isMilestone = ev.type === BusEventType.WATCHER_MILESTONE;
           const isConversation = cat === "conversation";
           const isNotableBuilding =
@@ -334,7 +380,7 @@ export default function LiveFeed({ initialFilter = "all", onFilterChange }: Live
               >
                 <div className="flex items-start gap-1.5">
                   <span className="mt-0.5 shrink-0 text-xs">{"\uD83D\uDCAC"}</span>
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1" id={cut ? `${wholeId}-${ev.feedId}` : undefined}>
                     <span className="text-xs font-medium" style={{ color: "#5B9BD5" }}>
                       <AgentIdLinks text={primary} onAgentClick={handleAgentClick} />
                     </span>
@@ -343,6 +389,7 @@ export default function LiveFeed({ initialFilter = "all", onFilterChange }: Live
                         {secondary}
                       </div>
                     )}
+                    {openWhole}
                   </div>
                   <span className="shrink-0 text-[10px]" style={{ color: "#BBA88D" }}>
                     t{ev.tick}
@@ -385,15 +432,14 @@ export default function LiveFeed({ initialFilter = "all", onFilterChange }: Live
             <div
               key={ev.feedId}
               className={`mb-1 rounded-lg px-2.5 py-1 text-xs leading-relaxed animate-[fadeIn_0.3s_ease] ${style.bg}`}
-              // A thought is shown in a line or two; the whole of it is at hand
-              title={typeof ev.data.response === "string" ? ev.data.response : undefined}
             >
               <div className="flex items-start gap-1.5">
                 <span className="mt-0.5 shrink-0 text-[10px]">{style.icon}</span>
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1" id={cut ? `${wholeId}-${ev.feedId}` : undefined}>
                   <span className="italic" style={{ color: "#8C8578" }}>
                     <AgentIdLinks text={primary} onAgentClick={handleAgentClick} />
                   </span>
+                  {openWhole}
                 </div>
                 <span className="shrink-0 text-[10px]" style={{ color: "#BBA88D" }}>
                   t{ev.tick}

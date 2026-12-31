@@ -15,11 +15,13 @@ import { open, package_legacy, package_v1, PILOT, served } from "./fixtures";
 import { openReplaySource, type ReplaySource } from "./source";
 import { flush, type Rendered, renderForTest, stubObservers } from "./renderForTest";
 import AgentInspector from "../components/fishbowl/AgentInspector";
+import WorldCanvas from "../components/fishbowl/WorldCanvas";
 
 const mounted: Rendered[] = [];
 afterEach(async () => {
   for (const rendered of mounted.splice(0)) await rendered.unmount();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 /** The view as a test reads it, and the actions a page has. */
@@ -524,3 +526,133 @@ function Seek({ tick }: { tick: number }) {
   const { seekToTick } = useSimulation();
   return <button onClick={() => void seekToTick(tick)}>seek {tick}</button>;
 }
+
+test("on the map a tap selects what is under the finger, a drag pans, a second finger changes nothing, and the canvas takes the pointer and no touch scroll", async () => {
+  stubObservers();
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+  // jsdom refuses a capture of a pointer it does not know: the canvas's calls are watched, not made
+  const captured: number[] = [];
+  const released: number[] = [];
+  vi.spyOn(Element.prototype, "setPointerCapture").mockImplementation((id: number) => {
+    captured.push(id);
+  });
+  vi.spyOn(Element.prototype, "releasePointerCapture").mockImplementation((id: number) => {
+    released.push(id);
+  });
+  const source = await open(package_v1());
+  const rendered = await renderForTest(
+    <ReplayProvider source={source} initial={{ tick: 0 }}>
+      <WorldCanvas />
+      <Probe />
+      <Seek tick={2} />
+    </ReplayProvider>,
+  );
+  mounted.push(rendered);
+  const read = reader(rendered);
+  await rendered.wait(() => read().agents !== null, "tick 0 shown");
+  const canvas = rendered.container.querySelector("canvas") as HTMLCanvasElement;
+  const map = rendered.container.querySelector("[data-camera]") as HTMLElement;
+  const camera = () => JSON.parse(map.dataset.camera ?? "{}") as { zoom: number; offsetX: number; offsetY: number };
+  canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 400, right: 400, bottom: 400, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+  expect(canvas.style.touchAction).toBe("none");
+  // The camera fits the 4 by 4 world into 400 px: zoom 3, 56 px of margin; agent 0 stands at tile (0, 0)
+  expect(camera()).toEqual({ zoom: 3, offsetX: 56, offsetY: 56 });
+  const pointer = (type: string, x: number, y: number, primary = true) =>
+    canvas.dispatchEvent(
+      new PointerEvent(type, {
+        clientX: x,
+        clientY: y,
+        bubbles: true,
+        cancelable: true,
+        pointerId: primary ? 1 : 2,
+        pointerType: "touch",
+        isPrimary: primary,
+        buttons: type === "pointerup" ? 0 : 1,
+      }),
+    );
+  const act = (await import("react")).act;
+
+  // A tap on the agent selects it, and only it
+  await act(async () => {
+    pointer("pointerdown", 92, 92);
+    pointer("pointerup", 92, 92);
+  });
+  await rendered.wait(() => read().selected === 0, "agent 0 selected by a tap");
+  expect(read().tile).toBeNull();
+  expect(captured).toEqual([1]);
+  expect(released).toEqual([1]);
+
+  // A drag on empty ground pans the view by the drag, and the selection stands
+  await act(async () => {
+    pointer("pointerdown", 200, 200);
+    pointer("pointermove", 250, 250);
+    pointer("pointermove", 300, 300);
+    expect(map.dataset.dragging).toBe("true");
+    pointer("pointerup", 300, 300);
+  });
+  expect(camera()).toEqual({ zoom: 3, offsetX: 156, offsetY: 156 });
+  expect(map.dataset.dragging).toBe("false");
+  expect(read().selected).toBe(0);
+  // The world moved with the finger: agent 0 now stands 100 px over
+  await act(async () => {
+    pointer("pointerdown", 192, 192);
+    pointer("pointerup", 192, 192);
+  });
+  await flush();
+  expect(read().selected).toBe(0);
+  // A tap on empty ground, off the world, selects nothing and no tile
+  await act(async () => {
+    pointer("pointerdown", 380, 380);
+    pointer("pointerup", 380, 380);
+  });
+  await rendered.wait(() => read().selected === null && read().tile === null, "nothing selected");
+
+  // A second finger, while the first is down, changes nothing
+  const before = camera();
+  await act(async () => {
+    pointer("pointerdown", 100, 100);
+    pointer("pointerdown", 220, 220, false);
+    pointer("pointermove", 260, 260, false);
+    expect(camera()).toEqual(before);
+    pointer("pointerup", 260, 260, false);
+    expect(map.dataset.dragging).toBe("true");
+    pointer("pointermove", 110, 110);
+    pointer("pointerup", 110, 110);
+  });
+  expect(camera()).toEqual({ zoom: 3, offsetX: before.offsetX + 10, offsetY: before.offsetY + 10 });
+  expect(map.dataset.dragging).toBe("false");
+
+  // A release that ends no drag of the canvas's is no tap: nothing near the last drag's start is selected
+  await rendered.click(button(rendered, "select 1"));
+  await rendered.wait(() => read().selected === 1, "agent 1 selected from the feed");
+  await act(async () => {
+    pointer("pointerup", 101, 100);
+  });
+  await flush();
+  expect(read().selected).toBe(1);
+
+  // The buttons: zoom within the wheel's bounds, and back to the fitted view
+  const zoomButton = (name: string) => [...rendered.container.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === name) as Element;
+  // About the centre of what is shown (the canvas is 400 by 400 in this test)
+  const beforeZoom = camera();
+  await rendered.click(zoomButton("Zoom in"));
+  expect(camera()).toEqual({ zoom: 4.5, offsetX: 200 - (200 - beforeZoom.offsetX) * 1.5, offsetY: 200 - (200 - beforeZoom.offsetY) * 1.5 });
+  for (let i = 0; i < 30; i++) await rendered.click(zoomButton("Zoom in"));
+  expect(camera().zoom).toBe(10);
+  for (let i = 0; i < 60; i++) await rendered.click(zoomButton("Zoom out"));
+  expect(camera().zoom).toBe(0.3);
+  await rendered.click(zoomButton("Fit to view"));
+  expect(camera()).toEqual({ zoom: 3, offsetX: 56, offsetY: 56 });
+
+  // At tick 2 a shelter stands at (1, 1): a tap on it selects its tile
+  await rendered.click(button(rendered, "seek 2"));
+  await rendered.wait(tickIs(read, 2), "tick 2");
+  await act(async () => {
+    pointer("pointerdown", 164, 164);
+    pointer("pointerup", 164, 164);
+  });
+  await rendered.wait(() => read().tile !== null, "the shelter's tile");
+  expect(read().tile).toEqual({ x: 1, y: 1 });
+  expect(read().selected).toBeNull();
+});
