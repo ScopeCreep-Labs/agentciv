@@ -1,584 +1,332 @@
 /**
- * Replay engine — provides the same SimulationContextValue interface
- * as the live SimulationProvider, but powered by pre-recorded static
- * JSON data instead of a WebSocket + REST API.
+ * The replay provider: a simulation's state, actions and records, read from a
+ * replay package through a ReplaySource, tick by tick. It fills the same
+ * context as the live provider, so every fishbowl component serves both.
  *
- * To a consumer component, there is zero difference between live and replay.
- * Agents glide, events appear in the feed, the inspector works, the
- * timeline scrubs. The only visible difference is the status indicator
- * shows "Replay · tick N/M" instead of "Connected".
+ * Nothing of a later tick stands in for the one shown, and nothing is read
+ * from the package before a view asks for it, beyond the next tick's files
+ * while the current one is shown.
  */
 
-import {
-  createContext,
-  useContext,
-  useState,
-  useRef,
-  useCallback,
-  useEffect,
-  type ReactNode,
-} from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
-  WorldStateResponse,
-  AgentSummary,
   AgentDetailResponse,
-  ActionSchema,
-  TileSchema,
-  StatsResponse,
-  BusEventSchema,
+  CollectiveRuleSchema,
+  InteractionListResponse,
   Position,
   RuleListResponse,
+  WorldStateResponse,
 } from "../types";
-import type { ConnectionStatus } from "../api/websocket";
-import { SimulationContext, type SimulationContextValue, type FeedEvent } from "./useSimulation";
+import { type FeedEvent, SimulationContext, type SimulationContextValue } from "../simulation/context";
+import { type FeedFilter, type Panel, SPEED_RANGE } from "../replay/params";
+import { type RawChronicleEntry, type RawWorld, ReplayLoadError } from "../replay/manifest";
+import type { ReplaySource } from "../replay/source";
+import { agentDetail, chronicleOf, snapshotToWorldState } from "../replay/convert";
 
-// ---------------------------------------------------------------------------
-// Replay metadata (loaded from /replay_data/metadata.json)
-// ---------------------------------------------------------------------------
-
-interface ChunkIndex {
-  name: string;
-  start_tick: number;
-  end_tick: number;
-  file: string;
+export interface ReplayInitial {
+  /** The tick to show first; the last tick where not said. */
+  tick?: number;
+  agent?: number | null;
+  structure?: Position | null;
+  autoplay?: boolean;
+  /** Ticks a second, within SPEED_RANGE. */
+  speed?: number;
 }
 
-interface ReplayMetadata {
-  name: string;
-  min_tick: number;
-  max_tick: number;
-  total_ticks: number;
-  agent_count: number;
-  grid_width: number;
-  grid_height: number;
-  chunk_size: number;
-  snapshot_chunks: ChunkIndex[];
-  event_chunks: ChunkIndex[];
+/** What a page needs to keep its address current. */
+export interface ReplayView {
+  tick: number | null;
+  agent: number | null;
+  structure: Position | null;
+  panel?: Panel;
+  filter?: FeedFilter;
 }
 
-// ---------------------------------------------------------------------------
-// Raw snapshot → WorldStateResponse transformer
-// ---------------------------------------------------------------------------
-
-const DEGRADATION_THRESHOLD = 0.3; // matches Capabilities.DEGRADATION_THRESHOLD
-
-/** Transform a raw per-tick snapshot (backend format) into WorldStateResponse. */
-function snapshotToWorldState(raw: Record<string, unknown>): WorldStateResponse {
-  const tick = raw.tick as number;
-  const gw = raw.grid_width as number;
-  const gh = raw.grid_height as number;
-
-  // Tiles stay as the backend sends them: one array per column, so tiles[x][y]
-  // is the tile at (x, y). The canvas reads them the same way.
-  const rawTiles = raw.tiles as TileSchema[][];
-  const tiles: TileSchema[][] = rawTiles;
-
-  // Agents: dict keyed by string id → array of AgentSummary
-  const rawAgents = raw.agents as Record<string, Record<string, unknown>>;
-  const agents: AgentSummary[] = [];
-
-  for (const agent of Object.values(rawAgents)) {
-    const pos = agent.position as { x: number; y: number };
-    const caps = agent.capabilities as {
-      perception_range: number;
-      base_perception_range: number;
-      movement_speed: number;
-      base_movement_speed: number;
-      memory_capacity: number;
-      base_memory_capacity: number;
-    };
-    const needs = agent.needs as { levels: Record<string, number> };
-    const inventory = (agent.inventory as string[]) || [];
-    const currentAction = agent.current_action as { type: string } | null;
-
-    // Compute degradation_ratio
-    const minPerc = 1;
-    const basePerc = caps.base_perception_range || 5;
-    const totalRange = basePerc - minPerc;
-    const currentLoss = basePerc - caps.perception_range;
-    const degradation = totalRange > 0
-      ? Math.min(1, Math.max(0, currentLoss / totalRange))
-      : 0;
-
-    // needs_critical: any level below threshold
-    const needsCritical = Object.values(needs.levels).some(
-      (v) => v < DEGRADATION_THRESHOLD,
-    );
-
-    agents.push({
-      id: agent.id as number,
-      position: { x: pos.x, y: pos.y },
-      wellbeing: (agent.wellbeing as number) ?? 0.5,
-      curiosity: (agent.curiosity as number) ?? 0.5,
-      degradation_ratio: degradation,
-      specialisations: (agent.specialisations as string[]) || [],
-      goals: (agent.goals as string[]) || [],
-      age: (agent.age as number) ?? 0,
-      current_action_type: currentAction?.type ?? null,
-      inventory_count: inventory.length,
-      needs_critical: needsCritical,
-      name: (agent.name as string | null) ?? null,
-    });
-  }
-
-  // Compute stats
-  let totalStructures = 0;
-  let totalInnovations = 0;
-  for (const col of rawTiles) {
-    for (const tile of col) {
-      totalStructures += tile.structures.length;
-      for (const s of tile.structures) {
-        if (s.custom_name) totalInnovations++;
-      }
-    }
-  }
-
-  const recipes = (raw.discovered_recipes as unknown[]) || [];
-  const rules = (raw.collective_rules as Array<{ established?: boolean }>) || [];
-  const establishedRules = rules.filter((r) => r.established).length;
-  const specialisedAgents = agents.filter((a) => a.specialisations.length > 0).length;
-
-  const stats: StatsResponse = {
-    current_tick: tick,
-    total_agents: agents.length,
-    total_structures: totalStructures,
-    total_innovations: totalInnovations,
-    total_compositions: 0,
-    total_recipes: recipes.length,
-    total_rules: rules.length,
-    established_rules: establishedRules,
-    total_milestones: 0,
-    total_specialised_agents: specialisedAgents,
-    uptime_ticks: tick,
-  };
-
-  return { tick, grid_width: gw, grid_height: gh, tiles, agents, stats };
+export interface ReplayProviderProps {
+  source: ReplaySource;
+  initial?: ReplayInitial;
+  onViewChange?: (view: ReplayView) => void;
+  children: ReactNode;
 }
-
-// ---------------------------------------------------------------------------
-// Chunk cache
-// ---------------------------------------------------------------------------
-
-type SnapshotChunk = Record<string, Record<string, unknown>>; // tick → raw snapshot
-type EventChunk = BusEventSchema[];
-
-// One load per chunk: the promise is cached as soon as it starts, so the
-// several ticks of one chunk that a seek asks for share a single request
-const snapshotCache = new Map<string, Promise<SnapshotChunk>>();
-const eventCache = new Map<string, Promise<EventChunk>>();
-
-function loadChunk<T>(
-  cache: Map<string, Promise<T>>,
-  chunk: ChunkIndex,
-  kind: string,
-): Promise<T> {
-  const inFlight = cache.get(chunk.name);
-  if (inFlight) return inFlight;
-
-  const request = fetch(`/replay_data/${chunk.file}`).then(async (res) => {
-    if (!res.ok) {
-      throw new Error(`The ${kind} chunk ${chunk.file} could not be loaded (${res.status}).`);
-    }
-    return (await res.json()) as T;
-  });
-  cache.set(chunk.name, request);
-  // A failed load is not kept, so that a later seek can try again
-  request.catch(() => cache.delete(chunk.name));
-  return request;
-}
-
-function loadSnapshotChunk(chunk: ChunkIndex): Promise<SnapshotChunk> {
-  return loadChunk(snapshotCache, chunk, "snapshot");
-}
-
-function loadEventChunk(chunk: ChunkIndex): Promise<EventChunk> {
-  return loadChunk(eventCache, chunk, "event");
-}
-
-function findChunk(tick: number, chunks: ChunkIndex[]): ChunkIndex | null {
-  return chunks.find((c) => tick >= c.start_tick && tick <= c.end_tick) ?? null;
-}
-
-// ---------------------------------------------------------------------------
-// Provider
-// ---------------------------------------------------------------------------
 
 const MAX_FEED = 200;
-let replayFeedCounter = 0;
+/** How many ticks' events a seek gathers for the feed. */
+const FEED_TICKS = 10;
 
-export function ReplayProvider({ children }: { children: ReactNode }) {
-  const [metadata, setMetadata] = useState<ReplayMetadata | null>(null);
+const clampSpeed = (speed: number): number =>
+  Number.isFinite(speed) ? Math.min(SPEED_RANGE[1], Math.max(SPEED_RANGE[0], speed)) : 1;
+
+const asProblem = (error: unknown): ReplayLoadError | null =>
+  error instanceof ReplayLoadError ? error : new ReplayLoadError("network", "the replay", "it could not be read");
+
+export function ReplayProvider({ source, initial = {}, onViewChange, children }: ReplayProviderProps) {
+  const min = source.ticks.min;
+  const max = source.ticks.max;
+  const clamp = useCallback((tick: number) => Math.max(min, Math.min(max, tick)), [min, max]);
+
   const [worldState, setWorldState] = useState<WorldStateResponse | null>(null);
   const [prevWorldState, setPrevWorldState] = useState<WorldStateResponse | null>(null);
-  const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
-  const [selectedTile, setSelectedTile] = useState<Position | null>(null);
+  const worldRef = useRef<WorldStateResponse | null>(null);
+  // Counts the worlds shown, so that one shown again is a new one to the play's timer
+  const [shown, setShown] = useState(0);
+  const [selectedAgentId, setSelectedAgentId] = useState<number | null>(initial.agent ?? null);
+  const [selectedTile, setSelectedTile] = useState<Position | null>(initial.structure ?? null);
+  const selectionRef = useRef<{ agent: number | null; structure: Position | null }>({
+    agent: initial.agent ?? null,
+    structure: initial.structure ?? null,
+  });
   const [feedEvents, setFeedEvents] = useState<FeedEvent[]>([]);
-  const [playing, setPlaying] = useState(true);
-  const [speed, setSpeed] = useState(1); // ticks per second
-  const currentTickRef = useRef(0);
-  const playIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [playing, setPlaying] = useState(initial.autoplay ?? false);
+  // Read when a tick lands, not when the timer was armed: a pause during a load holds it
+  const playingRef = useRef(playing);
+  playingRef.current = playing;
+  const [speed, setSpeedState] = useState(clampSpeed(initial.speed ?? 1));
+  const [readProblem, setReadProblem] = useState<ReplayLoadError | null>(null);
+  const [chronicleProblem, setChronicleProblem] = useState<ReplayLoadError | null>(null);
+  const [chronicle, setChronicle] = useState<RawChronicleEntry[]>([]);
 
-  const currentTick = worldState?.tick ?? 0;
-  const latestTick = metadata?.max_tick ?? 0;
-
-  // Converted snapshot cache (avoid re-transforming)
-  const convertedCache = useRef(new Map<number, WorldStateResponse>());
-
-  // Raw agents for the tick on show (used by agentDetailProvider)
-  const rawAgentsRef = useRef<Record<string, Record<string, unknown>>>({});
-  // Raw agents by tick, so the ones on show are the ones of the tick that was
-  // applied last, even when other ticks finished loading after it
-  const rawAgentsByTick = useRef(
-    new Map<number, Record<string, Record<string, unknown>>>(),
-  );
-  // The rules as they stood at each tick that has been loaded (for rulesProvider)
-  const rawRulesByTick = useRef(new Map<number, RuleListResponse["rules"]>());
-
-  // ----- Load metadata on mount -----------------------------------------------
-  useEffect(() => {
-    fetch("/replay_data/metadata.json")
-      .then((r) => r.json())
-      .then((m: ReplayMetadata) => {
-        setMetadata(m);
-        // Load the first tick
-        loadTick(m.min_tick, m).then((ws) => {
-          if (ws) {
-            setWorldState(ws);
-            setPrevWorldState(ws);
-            currentTickRef.current = m.min_tick;
-          }
-        });
-      })
-      .catch((err) => {
-        console.error("Failed to load replay metadata:", err);
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // ----- Load a specific tick's world state -----------------------------------
-  const loadTick = useCallback(
-    async (
-      tick: number,
-      meta: ReplayMetadata | null,
-    ): Promise<WorldStateResponse | null> => {
-      const m = meta ?? metadata;
-      if (!m) return null;
-
-      // Check converted cache
-      const cached = convertedCache.current.get(tick);
-      if (cached) return cached;
-
-      const chunk = findChunk(tick, m.snapshot_chunks);
-      if (!chunk) return null;
-
-      const data = await loadSnapshotChunk(chunk);
-      const raw = data[String(tick)];
-      if (!raw) return null;
-
-      // Store raw agents for agentDetailProvider
-      const rawAgents = raw.agents as Record<string, Record<string, unknown>>;
-      if (rawAgents) {
-        rawAgentsRef.current = rawAgents;
-        rawAgentsByTick.current.set(tick, rawAgents);
-      }
-      const rawRules = raw.collective_rules as RuleListResponse["rules"] | undefined;
-      if (rawRules) rawRulesByTick.current.set(tick, rawRules);
-
-      const ws = snapshotToWorldState(raw);
-      convertedCache.current.set(tick, ws);
-
-      // Keep cache bounded (last 200 ticks)
-      if (convertedCache.current.size > 200) {
-        const oldest = convertedCache.current.keys().next().value;
-        if (oldest !== undefined) convertedCache.current.delete(oldest);
-      }
-
-      return ws;
-    },
-    [metadata],
-  );
-
-  // ----- Load events for a tick -----------------------------------------------
-  const loadEventsForTick = useCallback(
-    async (tick: number): Promise<BusEventSchema[]> => {
-      if (!metadata) return [];
-      const chunk = findChunk(tick, metadata.event_chunks);
-      if (!chunk) return [];
-      const events = await loadEventChunk(chunk);
-      return events.filter((e) => e.tick === tick);
-    },
-    [metadata],
-  );
-
+  const startTick = clamp(initial.tick ?? max);
+  const currentTickRef = useRef<number>(startTick);
   // Counts seeks, so that overlapping loads resolve in the order they were
-  // made: the latest seek wins, and a seek made while autoplay is loading a
+  // made: the latest seek wins, and a seek made while playback is loading a
   // tick is not undone by that tick arriving late
   const seekSeqRef = useRef(0);
+  const converted = useRef(new Map<number, WorldStateResponse>());
+  const rulesByTick = useRef(new Map<number, CollectiveRuleSchema[]>());
+  const onViewChangeRef = useRef(onViewChange);
+  onViewChangeRef.current = onViewChange;
 
-  const applyRawAgents = useCallback((tick: number) => {
-    const raw = rawAgentsByTick.current.get(tick);
-    if (raw) rawAgentsRef.current = raw;
+  const currentTick = worldState?.tick ?? startTick;
+
+  const report = useCallback(() => {
+    onViewChangeRef.current?.({
+      tick: currentTickRef.current,
+      agent: selectionRef.current.agent,
+      structure: selectionRef.current.structure,
+    });
   }, []);
 
-  // ----- Rules provider (the rules as they stood at a tick) -------------------
-  const rulesProvider = useCallback(
-    (tick: number): RuleListResponse | null => {
-      const rules = rawRulesByTick.current.get(tick);
-      if (!rules) return null;
-      return {
-        rules,
-        total: rules.length,
-        established_count: rules.filter((r) => r.established).length,
-      };
+  // ----- the chronicle, once -----------------------------------------------
+  useEffect(() => {
+    let stale = false;
+    source
+      .chronicle()
+      .then((entries) => {
+        if (!stale) setChronicle(entries);
+      })
+      .catch((error: unknown) => {
+        if (!stale) setChronicleProblem(asProblem(error));
+      });
+    return () => {
+      stale = true;
+    };
+  }, [source]);
+
+  // ----- a tick's world --------------------------------------------------------
+  const loadTick = useCallback(
+    async (tick: number): Promise<WorldStateResponse> => {
+      const cached = converted.current.get(tick);
+      if (cached) return cached;
+      const raw: RawWorld = await source.world(tick);
+      rulesByTick.current.set(tick, Array.isArray(raw.collective_rules) ? (raw.collective_rules as CollectiveRuleSchema[]) : []);
+      const ws = snapshotToWorldState(raw);
+      converted.current.set(tick, ws);
+      return ws;
     },
-    [],
+    [source],
   );
 
-  // ----- Advance to next tick -------------------------------------------------
-  const advanceTick = useCallback(async () => {
-    if (!metadata) return;
-    const from = currentTickRef.current;
-    const nextTick = from + 1;
-    if (nextTick > metadata.max_tick) {
-      // Reached the end — stop playing
+  /** Show a tick's world as the current one; everything else about the view is left as it is. */
+  const show = useCallback(
+    (ws: WorldStateResponse) => {
+      setPrevWorldState(worldRef.current);
+      worldRef.current = ws;
+      setWorldState(ws);
+      currentTickRef.current = ws.tick;
+      setShown((n) => n + 1);
+      setReadProblem(null);
+      report();
+    },
+    [report],
+  );
+
+  const eventsOf = useCallback(
+    async (tick: number): Promise<FeedEvent[]> => {
+      const events = await source.events(tick);
+      // An event's id says which tick and which place in it: the same event has
+      // the same id however often a seek rebuilds the feed, so what has been
+      // seen can be told from what is new
+      return events.map((e, i) => ({ ...e, feedId: `rf-${tick}-${i}` }) as FeedEvent);
+    },
+    [source],
+  );
+
+  // The events of the ticks up to one, gathered together for the feed
+  const eventsUpTo = useCallback(
+    async (tick: number): Promise<FeedEvent[]> => {
+      const from = Math.max(min, tick - FEED_TICKS + 1);
+      const byTick = await Promise.all(Array.from({ length: tick - from + 1 }, (_, i) => eventsOf(from + i)));
+      return byTick.flat();
+    },
+    [eventsOf, min],
+  );
+
+  // ----- seeking ---------------------------------------------------------------
+  const seekToTick = useCallback(
+    async (tick: number) => {
+      const target = clamp(tick);
+      const seq = ++seekSeqRef.current;
+      try {
+        const ws = await loadTick(target);
+        // A newer seek has superseded this one
+        if (seq !== seekSeqRef.current) return;
+        show(ws);
+        source.prefetch(target + 1);
+        const events = await eventsUpTo(target);
+        if (seq !== seekSeqRef.current) return;
+        setFeedEvents(events.slice(-MAX_FEED));
+      } catch (error) {
+        // A tick that cannot be read leaves the view where it is, stops the play, and says so
+        if (seq === seekSeqRef.current) {
+          setReadProblem(asProblem(error));
+          setPlaying(false);
+        }
+      }
+    },
+    [clamp, loadTick, show, source, eventsUpTo],
+  );
+
+  // The first tick
+  useEffect(() => {
+    void seekToTick(startTick);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source]);
+
+  // ----- playing: the next tick is asked for once the current one has been shown whole --
+  // The timer is armed by a world being shown, never before the first one is,
+  // and re-armed by each world since, whatever tick it is: a seek that lands
+  // on the tick already shown carries the play on too
+  useEffect(() => {
+    if (!playing || !worldState) return;
+    const next = currentTickRef.current + 1;
+    if (next > max) {
       setPlaying(false);
       return;
     }
     const seq = seekSeqRef.current;
-
-    try {
-      const ws = await loadTick(nextTick, null);
-      // A seek made while this tick was loading decides the view instead
-      if (!ws || currentTickRef.current !== from) return;
-
-      // Update world state with animation support
-      setWorldState((prev) => {
-        setPrevWorldState(prev);
-        return ws;
-      });
-      currentTickRef.current = nextTick;
-      applyRawAgents(nextTick);
-
-      // Add events for this tick to the feed
-      const tickEvents = await loadEventsForTick(nextTick);
-      if (seq !== seekSeqRef.current) return;
-      if (tickEvents.length > 0) {
-        const feedItems: FeedEvent[] = tickEvents.map((e) => ({
-          ...e,
-          feedId: `rf-${++replayFeedCounter}`,
-        }));
-        setFeedEvents((prev) => {
-          const next = [...prev, ...feedItems];
-          return next.length > MAX_FEED ? next.slice(next.length - MAX_FEED) : next;
-        });
-      }
-    } catch {
-      // A chunk that cannot be loaded leaves the view where it is
-    }
-  }, [metadata, loadTick, loadEventsForTick, applyRawAgents]);
-
-  // ----- Auto-play timer ------------------------------------------------------
-  useEffect(() => {
-    if (playIntervalRef.current) {
-      clearInterval(playIntervalRef.current);
-      playIntervalRef.current = null;
-    }
-
-    if (playing && metadata) {
-      const ms = Math.max(100, 1000 / speed);
-      playIntervalRef.current = setInterval(() => {
-        advanceTick();
-      }, ms);
-    }
-
-    return () => {
-      if (playIntervalRef.current) {
-        clearInterval(playIntervalRef.current);
-      }
-    };
-  }, [playing, speed, metadata, advanceTick]);
-
-  // ----- Public actions -------------------------------------------------------
-  // One selection at a time: an agent, or a tile while no agent is selected
-  const selectAgent = useCallback((id: number | null) => {
-    setSelectedAgentId(id);
-    if (id != null) setSelectedTile(null);
-  }, []);
-
-  const selectTile = useCallback((pos: Position | null) => {
-    setSelectedTile(pos);
-    if (pos != null) setSelectedAgentId(null);
-  }, []);
-
-  const seekToTick = useCallback(
-    async (tick: number) => {
-      if (!metadata) return;
-      const seq = ++seekSeqRef.current;
-      const clamped = Math.max(metadata.min_tick, Math.min(metadata.max_tick, tick));
-
-      try {
-        const ws = await loadTick(clamped, null);
-        // A newer seek, or a return to the end, has superseded this one
-        if (!ws || seq !== seekSeqRef.current) return;
-
-        setWorldState((prev) => {
-          setPrevWorldState(prev);
-          return ws;
-        });
-        currentTickRef.current = clamped;
-        applyRawAgents(clamped);
-
-        // Load events up to this tick (last ~50 events for context)
-        const events: BusEventSchema[] = [];
-        const startTick = Math.max(metadata.min_tick, clamped - 10);
-        for (let t = startTick; t <= clamped; t++) {
-          const tickEvents = await loadEventsForTick(t);
-          events.push(...tickEvents);
+    const timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const ws = await loadTick(next);
+          if (!playingRef.current || seq !== seekSeqRef.current || currentTickRef.current !== next - 1) return;
+          show(ws);
+          source.prefetch(next + 1);
+          const events = await eventsOf(next);
+          if (seq !== seekSeqRef.current) return;
+          if (events.length > 0) setFeedEvents((prev) => [...prev, ...events].slice(-MAX_FEED));
+        } catch (error) {
+          // A tick that cannot be read stops the play, and says so
+          if (seq === seekSeqRef.current) {
+            setReadProblem(asProblem(error));
+            setPlaying(false);
+          }
         }
-        if (seq !== seekSeqRef.current) return;
-        const feedItems: FeedEvent[] = events.slice(-MAX_FEED).map((e) => ({
-          ...e,
-          feedId: `rf-${++replayFeedCounter}`,
-        }));
-        setFeedEvents(feedItems);
-      } catch {
-        // A chunk that cannot be loaded leaves the view where it is
+      })();
+    }, 1000 / speed);
+    return () => clearTimeout(timer);
+  }, [playing, speed, worldState, shown, max, loadTick, show, source, eventsOf]);
+
+  // ----- public actions --------------------------------------------------------
+  // One selection at a time: an agent, or a tile while no agent is selected
+  const selectAgent = useCallback(
+    (id: number | null) => {
+      setSelectedAgentId(id);
+      if (id != null) {
+        setSelectedTile(null);
+        selectionRef.current = { agent: id, structure: null };
+      } else {
+        selectionRef.current = { ...selectionRef.current, agent: null };
       }
+      report();
     },
-    [metadata, loadTick, loadEventsForTick, applyRawAgents],
+    [report],
+  );
+
+  const selectTile = useCallback(
+    (pos: Position | null) => {
+      setSelectedTile(pos);
+      if (pos != null) {
+        setSelectedAgentId(null);
+        selectionRef.current = { agent: null, structure: pos };
+      } else {
+        selectionRef.current = { ...selectionRef.current, structure: null };
+      }
+      report();
+    },
+    [report],
   );
 
   const goLive = useCallback(() => {
     // In replay mode, "go live" means jump to the end and start playing
-    if (!metadata) return;
-    seekToTick(metadata.max_tick);
+    void seekToTick(max);
     setPlaying(true);
-  }, [metadata, seekToTick]);
+  }, [seekToTick, max]);
 
-  // ----- Agent detail provider (converts raw snapshot agent → AgentDetailResponse) --
-  const agentDetailProvider = useCallback(
-    (id: number): AgentDetailResponse | null => {
-      const rawAgents = rawAgentsRef.current;
-      const agent = rawAgents[String(id)];
-      if (!agent) return null;
+  const togglePlayPause = useCallback(() => setPlaying((p) => !p), []);
+  const setSpeed = useCallback((value: number) => setSpeedState(clampSpeed(value)), []);
 
-      const pos = agent.position as { x: number; y: number };
-      const caps = agent.capabilities as {
-        perception_range: number;
-        base_perception_range: number;
-        movement_speed: number;
-        base_movement_speed: number;
-        memory_capacity: number;
-        base_memory_capacity: number;
-      };
-      const needs = agent.needs as { levels: Record<string, number> };
-      const inventory = (agent.inventory as string[]) || [];
-      const currentAction = agent.current_action as Record<string, unknown> | null;
-      const memories = (agent.memories as Array<{
-        tick: number;
-        summary: string;
-        importance: number;
-        access_count: number;
-      }>) || [];
+  // ----- what the inspector reads from the package ------------------------------
+  // The inspector's reads. Null is an absence (the agent is not alive at the
+  // tick shown, or never spoke); a file that cannot be read is rejected, and
+  // said, so that a failure is never taken for an absence
+  const readFailing = async <T,>(read: () => Promise<T>): Promise<T> => {
+    try {
+      return await read();
+    } catch (error) {
+      // Said once: the same failure, read again, is not news, and a provider that
+      // re-rendered on it would be asked again, without end
+      const problem = asProblem(error);
+      if (problem) setReadProblem((prev) => (prev?.message === problem.message ? prev : problem));
+      throw error;
+    }
+  };
 
-      // Compute degradation_ratio (same logic as snapshotToWorldState)
-      const minPerc = 1;
-      const basePerc = caps.base_perception_range || 5;
-      const totalRange = basePerc - minPerc;
-      const currentLoss = basePerc - caps.perception_range;
-      const degradation = totalRange > 0
-        ? Math.min(1, Math.max(0, currentLoss / totalRange))
-        : 0;
+  const loadAgentDetail = useCallback(
+    async (id: number): Promise<AgentDetailResponse | null> => {
+      const tick = currentTickRef.current;
+      const range = source.agentTicks(id);
+      // Not alive at the tick shown: nothing stands in from another tick
+      if (range && (tick < range.first || tick > range.last)) return null;
+      const whole = await readFailing(() => source.agent(id, tick));
+      return whole ? agentDetail(whole) : null;
+    },
+    [source],
+  );
 
-      const needsCritical = Object.values(needs.levels).some(
-        (v) => v < DEGRADATION_THRESHOLD,
+  const loadInteractions = useCallback(
+    async (id: number, partnerId?: number): Promise<InteractionListResponse | null> => {
+      const tick = currentTickRef.current;
+      const messages = await readFailing(() => source.conversations(id));
+      // Only what was said up to the tick shown, and, where a partner is asked for, with them
+      const exchanged = messages.filter(
+        (m) => typeof m.tick === "number" && m.tick <= tick && (partnerId === undefined || m.sender_id === partnerId || m.receiver_id === partnerId),
       );
+      return { agent_id: id, messages: exchanged as InteractionListResponse["messages"] };
+    },
+    [source],
+  );
 
-      // Build ActionSchema from raw current_action
-      let actionSchema: ActionSchema | null = null;
-      if (currentAction) {
-        const field = (name: string) => currentAction[name] ?? null;
-        actionSchema = {
-          type: (currentAction.type as string) ?? "idle",
-          direction: field("direction") as [number, number] | null,
-          resource_type: field("resource_type") as string | null,
-          message: field("message") as string | null,
-          target_agent_id: field("target_agent_id") as number | null,
-          goal: field("goal") as string | null,
-          plan_steps: field("plan_steps") as string[] | null,
-          structure_type: field("structure_type") as string | null,
-          marker_message: field("marker_message") as string | null,
-          compose_targets: field("compose_targets") as string[] | null,
-          innovation_description: field("innovation_description") as string | null,
-          rule_text: field("rule_text") as string | null,
-          rule_id: field("rule_id") as number | null,
-          reasoning: (currentAction.reasoning as string) ?? "",
-          problem: field("problem") as string | null,
-        };
-      }
-
-      return {
-        id: agent.id as number,
-        position: { x: pos.x, y: pos.y },
-        wellbeing: (agent.wellbeing as number) ?? 0.5,
-        curiosity: (agent.curiosity as number) ?? 0.5,
-        degradation_ratio: degradation,
-        specialisations: (agent.specialisations as string[]) || [],
-        goals: (agent.goals as string[]) || [],
-        age: (agent.age as number) ?? 0,
-        current_action_type: actionSchema?.type ?? null,
-        inventory_count: inventory.length,
-        needs_critical: needsCritical,
-        name: (agent.name as string | null) ?? null,
-        needs: { levels: needs.levels },
-        capabilities: {
-          perception_range: caps.perception_range,
-          movement_speed: caps.movement_speed,
-          memory_capacity: caps.memory_capacity,
-          base_perception_range: caps.base_perception_range,
-          base_movement_speed: caps.base_movement_speed,
-          base_memory_capacity: caps.base_memory_capacity,
-          degradation_ratio: degradation,
-        },
-        memories,
-        plan: (agent.plan as string[]) || [],
-        inventory,
-        activity_counts: (agent.activity_counts as Record<string, number>) || {},
-        known_recipes: (agent.known_recipes as string[]) || [],
-        relationships: (() => {
-          const rawRels = agent.relationships as Record<string, {
-            interaction_count: number;
-            positive_count: number;
-            negative_count: number;
-            last_interaction_tick: number;
-            is_bonded: boolean;
-          }> | undefined;
-          if (!rawRels) return [];
-          return Object.entries(rawRels).map(([aid, rel]) => ({
-            agent_id: Number(aid),
-            interaction_count: rel.interaction_count ?? 0,
-            positive_count: rel.positive_count ?? 0,
-            negative_count: rel.negative_count ?? 0,
-            last_interaction_tick: rel.last_interaction_tick ?? 0,
-            is_bonded: rel.is_bonded ?? false,
-          }));
-        })(),
-        current_action: actionSchema,
-        alive_since_tick: (agent.alive_since_tick as number) ?? 0,
-      };
+  const rulesProvider = useCallback(
+    (tick: number): RuleListResponse | null => {
+      const rules = rulesByTick.current.get(tick);
+      return rules ? { rules, total: rules.length, established_count: rules.filter((r) => r.established).length } : null;
     },
     [],
   );
 
-  // ----- Play/pause toggle ----------------------------------------------------
-  const togglePlayPause = useCallback(() => {
-    setPlaying((p) => !p);
-  }, []);
+  const { milestones, narratives } = useMemo(() => chronicleOf(chronicle, currentTick), [chronicle, currentTick]);
 
-  // ----- Tick interval for animation system -----------------------------------
-  const tickInterval = speed > 0 ? 1000 / speed : 1000;
-
-  // ----- Context value (same interface as SimulationProvider) -----------------
+  // ----- context value ----------------------------------------------------------
   const value: SimulationContextValue = {
     worldState,
     prevWorldState,
@@ -588,24 +336,26 @@ export function ReplayProvider({ children }: { children: ReactNode }) {
     selectTile,
     isLive: false, // replay is never "live"
     currentTick,
-    latestTick,
+    latestTick: max,
     seekToTick,
     goLive,
-    connectionStatus: "connected" as ConnectionStatus, // always "connected" in replay
+    connectionStatus: "connected", // always "connected" in replay
     feedEvents,
-    tickInterval,
-    agentDetailProvider,
-    rulesProvider,
+    tickInterval: 1000 / speed,
+    speed,
+    setSpeed,
     playing,
     togglePlayPause,
+    rulesProvider,
+    ruleThreshold: source.ruleThreshold ?? undefined,
+    milestones,
+    narratives,
+    loadAgentDetail,
+    loadInteractions,
+    replayInfo: source.info,
+    // The latest failure to read is said first; one that failed at open stays behind it
+    problem: readProblem ?? chronicleProblem,
   };
 
-  return (
-    <SimulationContext.Provider value={value}>
-      {children}
-    </SimulationContext.Provider>
-  );
+  return <SimulationContext.Provider value={value}>{children}</SimulationContext.Provider>;
 }
-
-// Consumer components use useSimulation() — it reads from SimulationContext
-// which this ReplayProvider populates. No separate hook needed.

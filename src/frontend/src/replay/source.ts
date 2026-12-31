@@ -60,6 +60,12 @@ export interface ReplaySource {
   conversations(id: number): Promise<RawMessage[]>;
   /** Fetches what a view of the tick will need, while the view shows another; a failure here is only a later ask's. */
   prefetch(tick: number): void;
+  /**
+   * Settled once `agentTicks` is whole: at once for a versioned package; for
+   * the older layout, whose snapshot files are read to learn it, when they
+   * have been read or have failed.
+   */
+  readonly ready: Promise<void>;
 }
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -253,6 +259,7 @@ function format1(checked: CheckedManifest, manifest: ReplayManifest, manifestUrl
       void world(tick).catch(() => undefined);
       void events(tick).catch(() => undefined);
     },
+    ready: Promise.resolve(),
   };
 }
 
@@ -363,27 +370,41 @@ async function legacy(metadata: LegacyMetadata, manifestUrl: URL, fetch: Fetch):
     return messages;
   };
 
-  // The files are read together at open; each that fails is tried once more,
-  // together, since a first tick claimed from the files that did answer would
-  // be wrong while one is missing; one that fails again is left out, and is
-  // scanned when a view first asks for a tick of it
-  const failed = await Promise.all(
-    [...new Set(snapshots.map((chunk) => chunk.file))].map(async (name) => {
-      try {
-        await file(name);
-        return null;
-      } catch {
-        return name;
-      }
-    }),
-  );
-  await Promise.all(failed.filter((name): name is string => name !== null).map((name) => file(name).catch(() => null)));
-  const lastChunk = inRange(snapshots, ticks.max);
-  const last = lastChunk ? await file(lastChunk.file).catch(() => null) : null;
-  const lastSnapshot = isRecord(last) ? last[String(ticks.max)] : null;
+  // The files are read together as soon as the package is open, and each that
+  // fails is tried once more: a first tick claimed from the files that did
+  // answer would be wrong while one is missing. One that fails again is left
+  // out, and is scanned when a view first asks for a tick of it. A view need
+  // not wait for this to show a tick; `ready` says when it is done.
+  const readAll = async (): Promise<void> => {
+    const failed = await Promise.all(
+      [...new Set(snapshots.map((chunk) => chunk.file))].map(async (name) => {
+        try {
+          await file(name);
+          return null;
+        } catch {
+          return name;
+        }
+      }),
+    );
+    await Promise.all(failed.filter((name): name is string => name !== null).map((name) => file(name).catch(() => null)));
+  };
+  const ready = readAll();
   const size = (said: unknown, asRecorded: unknown): number | null => (finite(said) ? said : finite(asRecorded) ? asRecorded : null);
-  const width = size(metadata.grid_width, isRecord(lastSnapshot) ? lastSnapshot.grid_width : undefined);
-  const height = size(metadata.grid_height, isRecord(lastSnapshot) ? lastSnapshot.grid_height : undefined);
+  const width = size(metadata.grid_width, undefined);
+  const height = size(metadata.grid_height, undefined);
+  const grid =
+    width !== null && height !== null
+      ? { width, height }
+      : // The metadata says no size: the last snapshot does, once its file is read
+        await file(inRange(snapshots, ticks.max)?.file ?? "").then(
+          (last) => {
+            const snapshot = isRecord(last) ? last[String(ticks.max)] : null;
+            const w = size(metadata.grid_width, isRecord(snapshot) ? snapshot.grid_width : undefined);
+            const h = size(metadata.grid_height, isRecord(snapshot) ? snapshot.grid_height : undefined);
+            return w !== null && h !== null ? { width: w, height: h } : null;
+          },
+          () => null,
+        );
 
   const conversations = async (id: number): Promise<RawMessage[]> => {
     const all = await allMessages();
@@ -401,7 +422,7 @@ async function legacy(metadata: LegacyMetadata, manifestUrl: URL, fetch: Fetch):
     info: legacyInfo(metadata),
     manifest: null,
     ticks,
-    grid: width !== null && height !== null ? { width, height } : null,
+    grid,
     ruleThreshold: null,
     agentTicks: (id) => firstLast.get(String(id)) ?? null,
     world,
@@ -421,6 +442,7 @@ async function legacy(metadata: LegacyMetadata, manifestUrl: URL, fetch: Fetch):
       void world(tick).catch(() => undefined);
       void events(tick).catch(() => undefined);
     },
+    ready,
   };
 }
 

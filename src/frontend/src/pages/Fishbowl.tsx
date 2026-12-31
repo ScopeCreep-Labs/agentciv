@@ -1,18 +1,19 @@
 /**
  * Fishbowl — full-screen visualization of the AI civilisation.
  *
- * Automatically detects whether replay data is available:
- * - If /replay_data/metadata.json exists → replay mode (recorded simulation)
- * - Otherwise → live mode (connects to running backend via WebSocket)
- *
- * All child components use useSimulation() and see the same interface
- * regardless of which mode is active.
+ * When a replay package sits at /replay_data/, it is shown through the same
+ * replay viewer the standalone page uses, playing from its first tick as the
+ * page always has; otherwise the page follows a live run over the socket.
+ * All child components read the same context regardless of the mode.
  */
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { SimulationProvider, useSimulation } from "../hooks/useSimulation";
-import { ReplayProvider } from "../hooks/useReplayEngine";
+import { useSimulation } from "../simulation/context";
+import { SimulationProvider } from "../simulation/SimulationProvider";
+import { ReplayProblem, ReplayViewer } from "../replay/ReplayViewer";
+import { kindOfProblem, ReplayLoadError } from "../replay/manifest";
+import { openReplaySource, type ReplaySource } from "../replay/source";
 import FishbowlLayout from "../components/fishbowl/FishbowlLayout";
 import { FishbowlGuideButton, FishbowlGuideOverlay } from "../components/fishbowl/FishbowlGuide";
 
@@ -52,7 +53,7 @@ function FishbowlTopBar({
 
   if (isReplay) {
     statusColor = C.gold;
-    statusLabel = `Simulation · tick ${currentTick} / ${latestTick}`;
+    statusLabel = `Replay · tick ${currentTick} / ${latestTick}`;
   } else if (isLive) {
     statusColor = connectionStatus === "connected" ? C.sage
       : connectionStatus === "reconnecting" ? C.gold : C.rose;
@@ -65,7 +66,7 @@ function FishbowlTopBar({
 
   return (
     <header
-      className="flex h-10 items-center justify-between border-b px-4"
+      className="flex h-10 shrink-0 items-center justify-between border-b px-4"
       style={{ background: C.warmWhite, borderColor: C.border }}
     >
       {/* Left: Logo */}
@@ -125,7 +126,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 // Page wrapper
 // ---------------------------------------------------------------------------
 
-function FishbowlInner({ isReplay }: { isReplay: boolean }) {
+function FishbowlInner({ isReplay, source }: { isReplay: boolean; source: ReplaySource | null }) {
   const [showGuide, setShowGuide] = useState(() => {
     try {
       return !localStorage.getItem("fishbowl-guide-seen");
@@ -145,36 +146,56 @@ function FishbowlInner({ isReplay }: { isReplay: boolean }) {
 
   return (
     <div className="flex h-screen flex-col" style={{ background: C.cream }}>
-      <FishbowlTopBar
-        onToggleGuide={() => setShowGuide((v) => !v)}
-        isReplay={isReplay}
-      />
-      <div className="relative flex-1 min-h-0">
-        <FishbowlLayout />
-        {showGuide && <FishbowlGuideOverlay onClose={closeGuide} />}
-      </div>
+      {source ? (
+        <ReplayViewer
+          source={source}
+          initial={{ tick: source.ticks.min, autoplay: true }}
+          header={<FishbowlTopBar onToggleGuide={() => setShowGuide((v) => !v)} isReplay />}
+        />
+      ) : (
+        <SimulationProvider>
+          <FishbowlTopBar onToggleGuide={() => setShowGuide((v) => !v)} isReplay={false} />
+          <div className="relative flex-1 min-h-0">
+            <FishbowlLayout />
+          </div>
+        </SimulationProvider>
+      )}
+      {showGuide && <FishbowlGuideOverlay onClose={closeGuide} />}
     </div>
   );
 }
 
 export default function Fishbowl() {
-  const [mode, setMode] = useState<"loading" | "replay" | "live">("loading");
+  const [mode, setMode] = useState<{ replay: ReplaySource } | { live: true } | { unreadable: ReplayLoadError } | null>(null);
 
-  // Detect replay data on mount
+  // A replay package at /replay_data/ is shown, the older layout or the
+  // versioned one; with none there the page is live. A package that is there
+  // and cannot be read is said so, not passed over as if it were not.
   useEffect(() => {
-    fetch("/replay_data/metadata.json", { method: "HEAD" })
-      .then((r) => {
-        // A dev server's SPA fallback answers 200 with HTML for missing files,
-        // so also require a JSON response before choosing replay mode.
-        const isJson = (r.headers.get("content-type") ?? "").includes("json");
-        setMode(r.ok && isJson ? "replay" : "live");
+    let stale = false;
+    openReplaySource("/replay_data/", { base: window.location.href })
+      .then((source) => {
+        if (!stale) setMode({ replay: source });
       })
-      .catch(() => {
-        setMode("live");
+      .catch((error: unknown) => {
+        if (stale) return;
+        setMode(
+          kindOfProblem(error) === "not-found"
+            ? { live: true }
+            : {
+                unreadable:
+                  error instanceof ReplayLoadError
+                    ? error
+                    : new ReplayLoadError("network", "/replay_data/", "it could not be opened"),
+              },
+        );
       });
+    return () => {
+      stale = true;
+    };
   }, []);
 
-  if (mode === "loading") {
+  if (!mode) {
     return (
       <div
         className="flex h-screen items-center justify-center"
@@ -185,17 +206,12 @@ export default function Fishbowl() {
     );
   }
 
-  if (mode === "replay") {
+  if ("unreadable" in mode) {
     return (
-      <ReplayProvider>
-        <FishbowlInner isReplay />
-      </ReplayProvider>
+      <div className="flex h-screen flex-col" style={{ background: C.cream }}>
+        <ReplayProblem error={mode.unreadable} />
+      </div>
     );
   }
-
-  return (
-    <SimulationProvider>
-      <FishbowlInner isReplay={false} />
-    </SimulationProvider>
-  );
+  return "replay" in mode ? <FishbowlInner isReplay source={mode.replay} /> : <FishbowlInner isReplay={false} source={null} />;
 }

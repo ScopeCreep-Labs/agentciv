@@ -7,9 +7,8 @@
  */
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useSimulation } from "../../hooks/useSimulation";
+import { useSimulation } from "../../simulation/context";
 import { useIsClipped } from "../../hooks/useIsClipped";
-import { fetchAgent, fetchAgentInteractions } from "../../api/client";
 import type { AgentDetailResponse, InteractionListResponse } from "../../types";
 import { describeAction } from "./describeAction";
 
@@ -54,10 +53,12 @@ function capitalize(word: string): string {
 }
 
 export default function AgentInspector() {
-  const { selectedAgentId, currentTick, worldState, isLive, agentDetailProvider, selectTile } =
+  const { selectedAgentId, currentTick, worldState, isLive, loadAgentDetail, loadInteractions, selectTile } =
     useSimulation();
   const [detail, setDetail] = useState<AgentDetailResponse | null>(null);
   const [interactions, setInteractions] = useState<InteractionListResponse | null>(null);
+  // Whether the record's last read failed, so that an absence and a failure are not confused
+  const [failed, setFailed] = useState(false);
   const [tab, setTab] = useState<"memory" | "relationships" | "interactions">("memory");
   const [partnerFilter, setPartnerFilter] = useState<number | undefined>(undefined);
   const [loading, setLoading] = useState(false);
@@ -74,6 +75,8 @@ export default function AgentInspector() {
   // Fetch agent detail when the agent is selected, and again whenever the
   // world on show changes: in live mode that is as events arrive, so needs,
   // inventory and plans follow the run instead of waiting for a tick to end
+  // The record and the interactions come from the provider: the API live, the
+  // package in a replay, where there is none for an agent not alive at the tick
   useEffect(() => {
     if (selectedAgentId == null) {
       setDetail(null);
@@ -81,31 +84,36 @@ export default function AgentInspector() {
       return;
     }
 
-    // In replay mode, use agentDetailProvider (no REST API available)
-    if (agentDetailProvider) {
-      const replayDetail = agentDetailProvider(selectedAgentId);
-      if (replayDetail) {
-        setDetail(replayDetail);
-        setLoading(false);
-        // No interaction data available in replay — clear it
-        setInteractions(null);
-        return;
-      }
-    }
-
-    // Fallback: live mode — fetch from REST API
+    let stale = false;
     setLoading(true);
-    fetchAgent(selectedAgentId)
+    setFailed(false);
+    loadAgentDetail(selectedAgentId)
       .then((d) => {
+        if (stale) return;
         setDetail(d);
         setLoading(false);
       })
-      .catch(() => setLoading(false));
+      .catch(() => {
+        if (stale) return;
+        // Live, the record as it last stood is kept through a failed read. In
+        // a replay it would be another tick's, so it is not
+        if (!isLive) setDetail(null);
+        setFailed(true);
+        setLoading(false);
+      });
 
-    fetchAgentInteractions(selectedAgentId, partnerFilter)
-      .then(setInteractions)
-      .catch(() => {});
-  }, [selectedAgentId, currentTick, partnerFilter, agentDetailProvider, worldState]);
+    loadInteractions(selectedAgentId, partnerFilter)
+      .then((i) => {
+        if (!stale) setInteractions(i);
+      })
+      .catch(() => {
+        // Nor another agent's messages under this one
+        if (!stale && !isLive) setInteractions(null);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [selectedAgentId, currentTick, partnerFilter, worldState, loadAgentDetail, loadInteractions]);
 
   if (selectedAgentId == null) {
     return (
@@ -137,7 +145,13 @@ export default function AgentInspector() {
   if (!detail) {
     return (
       <div className="flex h-full items-center justify-center">
-        <p className="text-sm" style={{ color: C.inkMuted }}>Agent not found.</p>
+        <p className="text-sm" style={{ color: C.inkMuted }}>
+          {isLive
+            ? "Agent not found."
+            : failed
+              ? `Agent ${selectedAgentId}'s record could not be read.`
+              : `Agent ${selectedAgentId} is not in this replay at tick ${currentTick}.`}
+        </p>
       </div>
     );
   }

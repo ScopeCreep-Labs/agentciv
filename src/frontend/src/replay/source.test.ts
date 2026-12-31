@@ -6,199 +6,9 @@
 
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import type { Fetch, ReplaySource } from "./source";
-import { openReplaySource, resolveFile, resolveReplayUrl } from "./source";
+import { type Fetch, type ReplaySource, openReplaySource, resolveFile, resolveReplayUrl } from "./source";
 import { type ModelSet, ReplayLoadError, kindOfProblem } from "./manifest";
-
-// A format-1 package in memory: three ticks, two agents, one of them arriving late
-function package_v1(): Record<string, string | object> {
-  const agent = (id: number, tick: number) => ({
-    id,
-    position: { x: id, y: tick },
-    wellbeing: 0.5,
-    curiosity: 0.5,
-    needs: { levels: { water: 1, food: 1, material: 1 } },
-    capabilities: { perception_range: 3, movement_speed: 1, memory_capacity: 100, base_perception_range: 3, base_movement_speed: 1, base_memory_capacity: 100 },
-    goals: [],
-    plan: [],
-    inventory: [],
-    specialisations: [],
-    memories: [{ tick, summary: `Step of tick ${tick}`, importance: 0.6, access_count: 0 }],
-    relationships: {},
-    age: tick,
-    alive_since_tick: tick,
-  });
-  const files: Record<string, string | object> = {
-    "world/tick_000000.json": { tick: 0, grid_width: 4, grid_height: 4, tiles: [[{ terrain: "plain", resources: [], structures: [] }]], agents: { "0": agent(0, 0) }, collective_rules: [], discovered_recipes: [] },
-    "world/tick_000001.json": { tick: 1, grid_width: 4, grid_height: 4, tiles: [], agents: { "0": agent(0, 1), "1": agent(1, 1) }, collective_rules: [{ rule_id: 0, text: "Share water", established: false, accepted_by: [] }], discovered_recipes: [] },
-    "world/tick_000002.json": { tick: 2, grid_width: 4, grid_height: 4, tiles: [], agents: { "0": agent(0, 2), "1": agent(1, 2) }, collective_rules: [{ rule_id: 0, text: "Share water", established: true, accepted_by: [0, 1] }], discovered_recipes: [] },
-    "agents/0/chunk_000000_000002.json": { "0": agent(0, 0), "1": agent(0, 1), "2": agent(0, 2) },
-    "agents/1/chunk_000001_000002.json": { "1": agent(1, 1), "2": agent(1, 2) },
-    "events/tick_000000.json": [{ type: "reasoning_step", tick: 0, timestamp: 1, agent_id: 0, data: { step: 0, response: "I <think>move</think>." } }],
-    "events/tick_000002.json": [{ type: "message_sent", tick: 2, timestamp: 3, agent_id: 0, data: { receiver_id: 1, content: "Hello" } }],
-    "conversations/agent-0.json": [{ sender_id: 0, receiver_id: 1, content: "Hello", tick: 2 }],
-    "chronicle.json": [
-      { type: "milestone", tick: 1, timestamp: 2, data: { name: "First words", commentary: "Two met." } },
-      { type: "milestone", tick: 2, timestamp: 3, data: { name: "First rule", commentary: "Water is shared." } },
-    ],
-  };
-  const manifest = {
-    format: "agentciv-replay",
-    format_version: 1,
-    experiment: {
-      id: { value: "pilot-001", source: "supplied by the operator" },
-      title: { value: "Pilot <b>one</b>", source: "supplied by the operator" },
-    },
-    time: {
-      started: { value: "2026-12-27T05:33:56Z", source: "recorded: the first bus event's timestamp" },
-      completed: { value: "2026-12-27T05:48:57Z", source: "recorded: the last bus event's timestamp" },
-    },
-    ticks: { value: { min: 0, max: 2, snapshots: 3 }, source: "recorded: the snapshots" },
-    runtime: {
-      running_seconds: { value: 900, source: "derived: the run log's dated lines" },
-      wall_seconds: { value: 901, source: "derived: the run log's first and last dated lines" },
-      segments: [{ from_tick: 0, to_tick: 2, ran_ticks: 2, seconds: 900, ended: true }],
-    },
-    source: {
-      repository_url: { value: "https://github.com/example/agentciv", source: "supplied by the operator" },
-      upstream_url: { value: null, reason: "no upstream recorded; pass --upstream-url" },
-      engine_version: { value: null, reason: "the run does not record the version of the engine that ran it" },
-      commit: { value: null, reason: "the run does not record the commit it ran with; see commit_window" },
-      commit_window: { value: { before: "fa555f8", after: "1b8332a", during: ["a", "b"] }, source: "derived: history" },
-    },
-    models: { provider: { value: "local", source: "recorded: config.yaml" }, backends: { default: { model_name: "gemma-a" } }, agents_assigned: {} },
-    seed: { value: null, reason: "the engine has no seed" },
-    config: { value: { grid_width: 4, rule_establishment_threshold: 0.6 }, source: "recorded: config.yaml" },
-    config_keys_left_out: { value: [], source: "written by this export" },
-    interventions: [{ tick: 1, what: "resumed from a saved state", source: "recorded: run.log", at: "2026-12-27 00:00:00" }],
-    anomalies: [{ kind: "snapshots_written_together", ticks: [1], source: "derived: file times" }],
-    limitations: [{ text: "thinking left on", source: "supplied by the operator" }],
-    reviewed_findings: [],
-    viewer: {
-      grid: { value: { width: 4, height: 4 }, source: "recorded: the last snapshot" },
-      rule_establishment_threshold: { value: 0.6, source: "recorded: config.yaml" },
-      agents: { "0": { first_tick: 0, last_tick: 2 }, "1": { first_tick: 1, last_tick: 2 } },
-    },
-    files: {
-      world: { value: { pattern: "world/tick_{tick:06d}.json", first_tick: 0, last_tick: 2, count: 3 }, source: "written by this export" },
-      events: {
-        value: { pattern: "events/tick_{tick:06d}.json", first_tick: 0, last_tick: 2, files: 2, count: 2, dropped: 0, from: "bus_events.jsonl" },
-        source: "written by this export",
-      },
-      agents: { value: { pattern: "agents/{agent}/chunk_{start:06d}_{end:06d}.json", chunk_ticks: 50 }, source: "written by this export" },
-      conversations: { value: { pattern: "conversations/agent-{agent}.json", agents: [0], dropped: 0 }, source: "written by this export" },
-      chronicle: { value: { path: "chronicle.json", entries: 2 }, source: "written by this export" },
-      index: { value: Object.keys(files).map((path) => ({ path, bytes: 10, sha256: "ab" })), source: "written by this export" },
-      checksums: { value: { path: "checksums.json", algorithm: "sha256", format: "x" }, source: "written by this export" },
-    },
-    unavailable: [
-      { field: "seed", reason: "the engine has no seed" },
-      { field: "source.commit", reason: "the run does not record the commit it ran with; see commit_window" },
-    ],
-    generated: {
-      by: "src/replay/package.py",
-      format_version: 1,
-      at: "2026-12-28T01:00:00Z",
-      exporter_version: { value: "0.2.0", source: "recorded" },
-      exporter_commit: { value: "55caae5", source: "recorded" },
-    },
-  };
-  files["manifest.json"] = manifest;
-  return files;
-}
-
-function package_legacy(): Record<string, string | object> {
-  const agent = (id: number, tick: number) => ({ id, position: { x: id, y: tick }, memories: [{ tick, summary: "s" }], wellbeing: 0.5 });
-  const world = (tick: number, agents: Record<string, object>) => ({
-    tick,
-    grid_width: 5,
-    grid_height: 6,
-    tiles: [],
-    agents,
-    collective_rules: [],
-  });
-  return {
-    "metadata.json": {
-      name: "Test Civilisation",
-      min_tick: 0,
-      max_tick: 2,
-      total_ticks: 3,
-      agent_count: 3,
-      grid_width: 4,
-      grid_height: 4,
-      total_events: 3,
-      total_messages: 2,
-      total_chronicle_entries: 0,
-      chunk_size: 2,
-      snapshot_chunks: [
-        { name: "chunk_000_001", start_tick: 0, end_tick: 1, snapshot_count: 2, file: "snapshots/chunk_000_001.json" },
-        { name: "chunk_000_002", start_tick: 2, end_tick: 2, snapshot_count: 1, file: "snapshots/chunk_000_002.json" },
-      ],
-      event_chunks: [
-        { name: "chunk_000_001", start_tick: 0, end_tick: 1, event_count: 2, file: "events/chunk_000_001.json" },
-        { name: "chunk_000_002", start_tick: 2, end_tick: 2, event_count: 1, file: "events/chunk_000_002.json" },
-      ],
-    },
-    "snapshots/chunk_000_001.json": {
-      "0": world(0, { "0": agent(0, 0) }),
-      "1": world(1, { "0": agent(0, 1), "1": agent(1, 1) }),
-    },
-    "snapshots/chunk_000_002.json": {
-      "2": world(2, { "0": agent(0, 2), "1": agent(1, 2), "2": agent(2, 2) }),
-    },
-    "events/chunk_000_001.json": [
-      { type: "action_taken", tick: 0, agent_id: 0, data: {} },
-      { type: "action_taken", tick: 1, agent_id: 1, data: {} },
-    ],
-    "events/chunk_000_002.json": [{ type: "action_taken", tick: 2, agent_id: 0, data: {} }],
-    "messages.json": [
-      { sender_id: 0, receiver_id: 1, content: "Hi", tick: 1 },
-      { sender_id: 1, receiver_id: -1, content: "Early", tick: 1 },
-      { sender_id: 1, receiver_id: -1, content: "To everyone", tick: 2 },
-    ],
-  };
-}
-
-type Files = Record<string, string | object>;
-
-function served(files: Files, base = "https://example.com/data/pilot-001/", slow: Record<string, number> = {}): {
-  fetch: Fetch;
-  asked: string[];
-  /** The most requests in flight at once. */
-  peak: () => number;
-} {
-  const asked: string[] = [];
-  let inFlight = 0;
-  let peak = 0;
-  const fetch: Fetch = async (input) => {
-    const url = new URL(String(input));
-    asked.push(url.pathname.slice(new URL(base).pathname.length));
-    const name = asked[asked.length - 1];
-    inFlight += 1;
-    peak = Math.max(peak, inFlight);
-    if (slow[name]) await new Promise((resolve) => setTimeout(resolve, slow[name]));
-    inFlight -= 1;
-    const body = files[name];
-    if (body === undefined) {
-      return new Response("no such file", { status: 404, headers: { "content-type": "text/plain" } });
-    }
-    return new Response(typeof body === "string" ? body : JSON.stringify(body), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-  };
-  return { fetch, asked, peak: () => peak };
-}
-
-const PILOT = "https://example.com/data/pilot-001/manifest.json";
-const open = (files: Files, url = PILOT, base?: string) =>
-  openReplaySource(url, { fetch: served(files, new URL(url, base).href.endsWith(".json") ? new URL("./", new URL(url, base)).href : new URL(url, base).href).fetch });
-
-async function problem(run: () => Promise<unknown>): Promise<ReplayLoadError> {
-  const error = await run().catch((e: unknown) => e);
-  assert.ok(error instanceof ReplayLoadError, `a ReplayLoadError, got ${String(error)}`);
-  return error;
-}
+import { type Files, open, package_legacy, package_v1, problem, served, PILOT } from "./fixtures";
 
 // --- The manifest first, and the files after it ---------------------------------------
 
@@ -230,13 +40,13 @@ test("a package is read from its manifest, and only what is asked for is fetched
   assert.deepEqual(pkg.agentTicks(1), { first: 1, last: 2 });
   assert.deepEqual(pkg.agentTicks(7), null);
   assert.deepEqual(asked.slice(2), ["agents/1/chunk_000001_000002.json"], "an agent's chunk ends at its last tick");
-  assert.deepEqual((await pkg.events(0)).map((e) => e.type), ["reasoning_step"]);
+  assert.deepEqual((await pkg.events(0)).map((e) => e.type), ["reasoning_step", "watcher_milestone"]);
   assert.deepEqual(await pkg.events(1), [], "a tick without an events file had no events");
   assert.equal(asked.includes("events/tick_000001.json"), false, "and nothing is fetched for it");
   assert.equal((await pkg.chronicle()).length, 2);
   assert.equal((await pkg.chronicle()).length, 2);
   assert.equal(asked.filter((p) => p === "chronicle.json").length, 1, "fetched once");
-  assert.deepEqual((await pkg.conversations(0)).map((m) => m.content), ["Hello"]);
+  assert.deepEqual((await pkg.conversations(0)).map((m) => m.content), ["Hello", "Said at no tick"]);
   assert.deepEqual(await pkg.conversations(1), [], "an agent the manifest does not list spoke with nobody");
   assert.equal(asked.includes("conversations/agent-1.json"), false);
 });
@@ -247,6 +57,16 @@ test("the world file is the record of its tick, and nothing of a later tick stan
   assert.equal((late.collective_rules?.[0] as { established: boolean }).established, true);
   assert.equal((await pkg.world(0)).collective_rules?.length ?? 0, 0);
   assert.deepEqual(await pkg.events(3), [], "and no events are looked for outside the replay");
+});
+
+test("a versioned package is ready at once, and the older layout once its files have been read", async () => {
+  const versioned = await open(package_v1());
+  assert.equal(await versioned.ready, undefined);
+  const { fetch } = served(package_legacy(), "https://example.com/replay_data/", { "snapshots/chunk_000_001.json": 15 });
+  const older = await openReplaySource("https://example.com/replay_data/", { fetch });
+  assert.deepEqual(older.agentTicks(0), null, "nothing is claimed before the files are read");
+  await older.ready;
+  assert.deepEqual(older.agentTicks(0), { first: 0, last: 2 });
 });
 
 test("a tick outside the replay is refused before anything is fetched", async () => {
@@ -322,7 +142,7 @@ test("the index tells a tick without events from a file that is missing", async 
   delete manifest.files.index;
   const { fetch, asked } = served(unindexed);
   const pkg = await openReplaySource(PILOT, { fetch });
-  assert.equal((await pkg.events(0)).length, 1);
+  assert.equal((await pkg.events(0)).length, 2);
   assert.deepEqual(await pkg.events(1), [], "not there, and nothing says whether it ever was");
   assert.equal((await pkg.events(2)).length, 1);
   assert.deepEqual(asked.slice(1), ["events/tick_000000.json", "events/tick_000001.json", "events/tick_000002.json"]);
@@ -350,6 +170,7 @@ test("the older layout is read from its directory, with its provenance unknown",
   assert.deepEqual(await pkg.agent(1, 0), null);
   assert.deepEqual(await pkg.agent(1, 1), { id: 1, position: { x: 1, y: 1 }, memories: [{ tick: 1, summary: "s" }], wellbeing: 0.5 });
   assert.equal(await pkg.agent(1, 1), (await pkg.agent(1, 1)), "the same record, not a copy per call");
+  await pkg.ready;
   assert.deepEqual(pkg.agentTicks(0), { first: 0, last: 2 });
   assert.deepEqual(pkg.agentTicks(1), { first: 1, last: 2 });
   assert.deepEqual(pkg.agentTicks(2), { first: 2, last: 2 }, "first appearing in the second chunk");
@@ -369,6 +190,7 @@ test("an older package with a gap opens, and the gap is named when its tick is a
   const gap = package_legacy();
   delete (gap["snapshots/chunk_000_001.json"] as Record<string, object>)["1"];
   const first = await open(gap, "https://example.com/replay_data/metadata.json");
+  await first.ready;
   assert.deepEqual(first.ticks, { min: 0, max: 2, snapshots: 3 });
   assert.deepEqual(first.agentTicks(0), { first: 0, last: 2 }, "an agent present either side of the gap");
   assert.deepEqual(first.agentTicks(1), { first: 2, last: 2 }, "one recorded in the gap is claimed from what is there");
@@ -382,6 +204,7 @@ test("an older package with a gap opens, and the gap is named when its tick is a
   const lost = package_legacy();
   delete lost["snapshots/chunk_000_002.json"];
   const second = await open(lost, "https://example.com/replay_data/");
+  await second.ready;
   assert.equal(second.formatVersion, 0);
   assert.deepEqual(second.agentTicks(0), { first: 0, last: 1 });
   assert.equal((await second.world(1)).tick, 1);
@@ -489,6 +312,7 @@ test("the older layout is read by its metadata file's own address too", async ()
   const pkg = await openReplaySource("https://example.com/replay_data/metadata.json", { fetch });
   assert.equal(pkg.formatVersion, 0);
   assert.deepEqual(pkg.grid, { width: 4, height: 4 });
+  await pkg.ready;
   assert.equal(asked[0], "metadata.json");
   assert.equal(asked.includes("manifest.json"), false, "no look for the versioned name");
   pkg.prefetch(2);
@@ -561,8 +385,9 @@ test("an older package's files are read together at open, whichever answers firs
     "snapshots/chunk_000_002.json": 15,
   });
   const pkg = await openReplaySource("https://example.com/replay_data/metadata.json", { fetch });
+  assert.equal(peak(), 2, "both files asked for before either answered, before the open returns");
+  await pkg.ready;
   assert.deepEqual(pkg.agentTicks(0), { first: 0, last: 2 });
-  assert.equal(peak(), 2, "both files asked for before either answered");
 });
 
 test("an older package's file that could not be read at open is scanned when a view first asks for it", async () => {
@@ -581,6 +406,7 @@ test("an older package's file that could not be read at open is scanned when a v
       : new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
   };
   const pkg = await openReplaySource("https://example.com/replay_data/", { fetch });
+  await pkg.ready;
   assert.equal(asked.filter((p) => p === "snapshots/chunk_000_001.json").length, 2, "tried once more at open");
   assert.deepEqual(pkg.agentTicks(0), { first: 2, last: 2 }, "only what was read at open is claimed");
   assert.deepEqual(pkg.agentTicks(1), { first: 2, last: 2 });
@@ -605,6 +431,7 @@ test("an older package's file that fails once at open is read by a second try, s
       : new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
   };
   const pkg = await openReplaySource("https://example.com/replay_data/", { fetch });
+  await pkg.ready;
   assert.deepEqual(pkg.agentTicks(1), { first: 1, last: 2 }, "read by the second try");
 });
 

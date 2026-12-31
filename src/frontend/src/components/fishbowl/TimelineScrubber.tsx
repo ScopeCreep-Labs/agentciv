@@ -6,9 +6,8 @@
  */
 
 import { useState, useRef, useCallback, useEffect } from "react";
-import { useSimulation } from "../../hooks/useSimulation";
-import { fetchMilestones } from "../../api/client";
-import type { MilestoneSchema } from "../../types";
+import { useSimulation } from "../../simulation/context";
+import { SPEED_RANGE } from "../../replay/params";
 
 // ---------------------------------------------------------------------------
 // Colours
@@ -29,19 +28,15 @@ const C = {
 /** Ticks are numbered from here. */
 const MIN_TICK = 0;
 
+/** The speeds a viewer offers, in ticks a second. */
+const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16];
+
 export default function TimelineScrubber() {
-  const { currentTick, latestTick, isLive, seekToTick, goLive, playing, togglePlayPause } = useSimulation();
+  const { currentTick, latestTick, isLive, seekToTick, goLive, playing, togglePlayPause, speed, setSpeed, milestones } =
+    useSimulation();
   const trackRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
   const [hoverTick, setHoverTick] = useState<number | null>(null);
-  const [milestones, setMilestones] = useState<MilestoneSchema[]>([]);
-
-  // Fetch milestones for markers
-  useEffect(() => {
-    fetchMilestones()
-      .then((res) => setMilestones(res.milestones))
-      .catch(() => {});
-  }, [latestTick]);
 
   const maxTick = Math.max(latestTick, 1);
   const progress = maxTick > 0 ? currentTick / maxTick : 0;
@@ -157,6 +152,26 @@ export default function TimelineScrubber() {
             </svg>
           )}
         </button>
+      )}
+
+      {/* Speed (replay mode only) */}
+      {speed !== undefined && setSpeed && (
+        <label className="flex shrink-0 items-center gap-1 text-[10px] font-medium" style={{ color: C.inkMuted }}>
+          <span className="sr-only">Speed</span>
+          <select
+            value={String(speed)}
+            onChange={(e) => setSpeed(Number(e.target.value))}
+            className="rounded-md border-0 bg-transparent py-0.5 text-[11px] font-medium tabular-nums focus:outline-none"
+            style={{ color: C.ink }}
+            aria-label="Speed, ticks a second"
+          >
+            {[...new Set([...SPEEDS, speed])].filter((s) => s >= SPEED_RANGE[0] && s <= SPEED_RANGE[1]).sort((a, b) => a - b).map((s) => (
+              <option key={s} value={String(s)}>
+                {s}×
+              </option>
+            ))}
+          </select>
+        </label>
       )}
 
       {/* Tick 1 label */}

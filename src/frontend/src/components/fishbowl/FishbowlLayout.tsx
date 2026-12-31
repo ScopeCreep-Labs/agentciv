@@ -25,8 +25,9 @@ import Chronicle from "./Chronicle";
 import RulesPanel from "./RulesPanel";
 import SpotlightPanel from "./SpotlightPanel";
 import TimelineScrubber from "./TimelineScrubber";
-import { useSimulation } from "../../hooks/useSimulation";
+import { useSimulation } from "../../simulation/context";
 import { BusEventType } from "../../types";
+import type { FeedFilter } from "../../replay/params";
 
 // ---------------------------------------------------------------------------
 // Colours
@@ -41,11 +42,24 @@ const C = {
   gold: "#C5962B",
 };
 
-type BottomTab = "inspector" | "spotlight" | "chronicle" | "rules";
+export type BottomTab = "inspector" | "spotlight" | "chronicle" | "rules";
 
-export default function FishbowlLayout() {
-  const { selectedAgentId, selectedTile, feedEvents } = useSimulation();
-  const [bottomTab, setBottomTab] = useState<BottomTab>("spotlight");
+export interface FishbowlLayoutProps {
+  /** The panel shown first, and told when it changes: the page may keep it in its address. */
+  initialPanel?: BottomTab;
+  onPanelChange?: (tab: BottomTab) => void;
+  /** The feed's filter as the page knows it (`all`, or one of the four), and told of a change. */
+  initialFilter?: FeedFilter;
+  onFilterChange?: (filter: FeedFilter | null) => void;
+}
+
+export default function FishbowlLayout({ initialPanel = "spotlight", onPanelChange, initialFilter = "all", onFilterChange }: FishbowlLayoutProps) {
+  const { selectedAgentId, selectedTile, feedEvents, currentTick, replayInfo, playing } = useSimulation();
+  const [bottomTab, setBottomTabState] = useState<BottomTab>(initialPanel);
+  const setBottomTab = (tab: BottomTab) => {
+    setBottomTabState(tab);
+    onPanelChange?.(tab);
+  };
   const [mobilePanel, setMobilePanel] = useState(false);
 
   // ----- Milestone celebration overlay ------------------------------------
@@ -54,18 +68,23 @@ export default function FishbowlLayout() {
     commentary: string;
     tick: number;
   } | null>(null);
-  const lastMilestoneLenRef = useRef(0);
+  const lastMilestoneIdRef = useRef<string | null>(null);
   const milestoneTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    if (feedEvents.length <= lastMilestoneLenRef.current) {
-      lastMilestoneLenRef.current = feedEvents.length;
-      return;
-    }
-    const newEvents = feedEvents.slice(lastMilestoneLenRef.current);
-    lastMilestoneLenRef.current = feedEvents.length;
+    // What is new is what came after the event seen last: a feed that has
+    // grown has new events at its end, and one rebuilt by a seek has lost the
+    // last one seen. In a replay a seek gathers the events of earlier ticks,
+    // which are not news however they arrive: there a milestone is celebrated
+    // as its tick arrives in play, and not when a paused view is taken to it.
+    // (In a live run the state can be a tick ahead of the watcher's event, so
+    // the tick on show is no test of an event's newness.)
+    const seen = lastMilestoneIdRef.current;
+    const after = seen === null ? -1 : feedEvents.findIndex((ev) => ev.feedId === seen);
+    const fresh = replayInfo && !playing ? [] : feedEvents.slice(after + 1).filter((ev) => !replayInfo || ev.tick === currentTick);
+    if (feedEvents.length > 0) lastMilestoneIdRef.current = feedEvents[feedEvents.length - 1].feedId;
 
-    for (const ev of newEvents) {
+    for (const ev of fresh) {
       if (ev.type === BusEventType.WATCHER_MILESTONE) {
         setActiveMilestone({
           name: (ev.data.name as string) ?? "Milestone",
@@ -80,7 +99,7 @@ export default function FishbowlLayout() {
         );
       }
     }
-  }, [feedEvents]);
+  }, [feedEvents, currentTick, replayInfo, playing]);
 
   // Cleanup timer on unmount
   useEffect(() => {
@@ -219,7 +238,7 @@ export default function FishbowlLayout() {
 
           {/* Live Feed (top ~55%) */}
           <div className="relative min-h-0 flex-[55] overflow-hidden">
-            <LiveFeed />
+            <LiveFeed initialFilter={initialFilter} onFilterChange={onFilterChange} />
           </div>
 
           {/* Tab bar */}

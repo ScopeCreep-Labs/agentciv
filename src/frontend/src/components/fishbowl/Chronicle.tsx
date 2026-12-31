@@ -2,13 +2,12 @@
  * Chronicle — historical record of milestones, narratives, and ethical flags.
  *
  * Sits in the bottom-right panel alongside AgentInspector (tabbed).
- * Fetches from /api/chronicle/milestones and /api/chronicle/narratives.
+ * The milestones and narratives come from the provider, up to the tick shown.
  */
 
-import { useState, useEffect } from "react";
-import { fetchMilestones, fetchNarratives } from "../../api/client";
-import { useSimulation } from "../../hooks/useSimulation";
-import type { MilestoneSchema, NarrativeSchema } from "../../types";
+import { useState } from "react";
+import { useSimulation } from "../../simulation/context";
+import type { MilestoneSchema } from "../../types";
 import { BusEventType } from "../../types";
 
 // ---------------------------------------------------------------------------
@@ -38,21 +37,9 @@ type FilterType = "all" | "milestones" | "narratives" | "flags";
 // ---------------------------------------------------------------------------
 
 export default function Chronicle() {
-  const { currentTick, feedEvents } = useSimulation();
-  const [milestones, setMilestones] = useState<MilestoneSchema[]>([]);
-  const [narratives, setNarratives] = useState<NarrativeSchema[]>([]);
+  const { feedEvents, milestones, narratives } = useSimulation();
   const [filter, setFilter] = useState<FilterType>("all");
   const [expandedNarrative, setExpandedNarrative] = useState<number | null>(null);
-
-  // Fetch from REST API (works in live mode, silently fails in replay)
-  useEffect(() => {
-    fetchMilestones()
-      .then((res) => setMilestones(res.milestones))
-      .catch(() => {});
-    fetchNarratives()
-      .then((res) => setNarratives(res.narratives))
-      .catch(() => {});
-  }, [currentTick]);
 
   // Extract milestones from feed events (works in replay mode)
   const feedMilestones = feedEvents

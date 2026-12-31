@@ -5,7 +5,7 @@
  * population stats, active conversations, agents in need, recent milestones.
  */
 
-import { useSimulation } from "../../hooks/useSimulation";
+import { useSimulation } from "../../simulation/context";
 import { BusEventType } from "../../types";
 
 const C = {

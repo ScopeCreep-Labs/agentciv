@@ -1,43 +1,34 @@
 /**
- * Simulation state context & hook.
- *
- * Provides the WorldStateResponse (current + previous for animation
- * interpolation), selected agent tracking, live/historical mode, and
- * WebSocket connection status to all Fishbowl components.
+ * The live simulation provider: the current state from the API, kept current
+ * by the socket's events, and the chronicle, the rules, an agent's record and
+ * its interactions from the API as the components once fetched them. It is
+ * the only place on the fishbowl that imports the live client.
  */
 
-import {
-  createContext,
-  useContext,
-  useState,
-  useRef,
-  useCallback,
-  useEffect,
-  type ReactNode,
-} from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type {
-  WorldStateResponse,
-  BusEventSchema,
   AgentDetailResponse,
+  BusEventSchema,
+  InteractionListResponse,
+  MilestoneSchema,
+  NarrativeSchema,
   Position,
   RuleListResponse,
+  WorldStateResponse,
 } from "../types";
 import { BusEventType } from "../types";
-import { fetchState, fetchHistoryState } from "../api/client";
+import {
+  fetchAgent,
+  fetchAgentInteractions,
+  fetchConfig,
+  fetchHistoryState,
+  fetchMilestones,
+  fetchNarratives,
+  fetchRules,
+  fetchState,
+} from "../api/client";
 import { useWebSocket, type ConnectionStatus } from "../api/websocket";
-
-// ---------------------------------------------------------------------------
-// Feed event (enriched BusEvent used by LiveFeed)
-// ---------------------------------------------------------------------------
-
-export interface FeedEvent extends BusEventSchema {
-  /** Unique id for React keys. */
-  feedId: string;
-}
-
-// ---------------------------------------------------------------------------
-// Context shape
-// ---------------------------------------------------------------------------
+import { type FeedEvent, SimulationContext, type SimulationContextValue } from "./context";
 
 /** How often, at most, the live view refetches the state while events arrive. */
 const LIVE_REFRESH_MS = 1000;
@@ -45,43 +36,7 @@ const LIVE_REFRESH_MS = 1000;
 /** How long a move takes to animate in live mode, however long a tick is. */
 const LIVE_GLIDE_MS = 700;
 
-export interface SimulationContextValue {
-  worldState: WorldStateResponse | null;
-  prevWorldState: WorldStateResponse | null;
-  selectedAgentId: number | null;
-  selectAgent: (id: number | null) => void;
-  /** The tile whose structures are selected on the map; set only while no agent is. */
-  selectedTile: Position | null;
-  selectTile: (pos: Position | null) => void;
-  isLive: boolean;
-  currentTick: number;
-  latestTick: number;
-  seekToTick: (tick: number) => void;
-  goLive: () => void;
-  connectionStatus: ConnectionStatus;
-  feedEvents: FeedEvent[];
-  /** Milliseconds between ticks — used by animation system. */
-  tickInterval: number;
-  /** Optional provider for agent detail data (used in replay mode). */
-  agentDetailProvider?: (id: number) => AgentDetailResponse | null;
-  /** Whether the replay is currently playing (undefined in live mode). */
-  playing?: boolean;
-  /** Toggle play/pause (only available in replay mode). */
-  togglePlayPause?: () => void;
-  /** Optional provider for the rules of a tick (used in replay mode). */
-  rulesProvider?: (tick: number) => RuleListResponse | null;
-  /** Share of all agents who must accept a rule to establish it, when known. */
-  ruleThreshold?: number;
-}
-
-export const SimulationContext = createContext<SimulationContextValue | null>(null);
-
-// ---------------------------------------------------------------------------
-// Provider
-// ---------------------------------------------------------------------------
-
 const MAX_FEED = 200;
-let feedCounter = 0;
 
 export function SimulationProvider({ children }: { children: ReactNode }) {
   // ----- core state --------------------------------------------------------
@@ -99,10 +54,17 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
   isLiveRef.current = isLive;
   // Counts seeks and returns to live, so a late response cannot undo a newer one
   const viewSeqRef = useRef(0);
+  const feedCounterRef = useRef(0);
 
   // Estimated tick interval (default 5s, refined from observation)
   const [tickInterval, setTickInterval] = useState(5000);
   const lastTickTimeRef = useRef<number>(0);
+
+  // ----- chronicle, rules and configuration, as the components once fetched them
+  const [milestones, setMilestones] = useState<MilestoneSchema[]>([]);
+  const [narratives, setNarratives] = useState<NarrativeSchema[]>([]);
+  const [rules, setRules] = useState<RuleListResponse | null>(null);
+  const [rulesFailed, setRulesFailed] = useState(false);
 
   // ----- initial fetch -----------------------------------------------------
   useEffect(() => {
@@ -116,6 +78,27 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       .catch(() => {
         // Backend not reachable yet — that's fine, WS will trigger refresh
       });
+    fetchMilestones()
+      .then((res) => setMilestones(res.milestones))
+      .catch(() => {});
+    fetchNarratives()
+      .then((res) => setNarratives(res.narratives))
+      .catch(() => {});
+    fetchRules()
+      .then((res) => {
+        setRules(res);
+        setRulesFailed(false);
+      })
+      .catch(() => setRulesFailed(true));
+  }, []);
+
+  // The configuration says what share establishes a rule and whether rules
+  // are part of this world at all
+  const [config, setConfig] = useState<{ threshold?: number; enabled?: boolean }>({});
+  useEffect(() => {
+    fetchConfig()
+      .then((c) => setConfig({ threshold: c.rule_establishment_threshold, enabled: c.enable_collective_rules }))
+      .catch(() => {});
   }, []);
 
   // ----- keeping the live view current --------------------------------------
@@ -163,6 +146,16 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  // The chronicle grows as the run goes, and the rules change with votes
+  const refreshChronicle = useCallback(() => {
+    fetchMilestones()
+      .then((res) => setMilestones(res.milestones))
+      .catch(() => {});
+    fetchNarratives()
+      .then((res) => setNarratives(res.narratives))
+      .catch(() => {});
+  }, []);
+
   // ----- WebSocket event handler -------------------------------------------
   const onEvent = useCallback(
     (event: BusEventSchema) => {
@@ -170,7 +163,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       if (isLive) {
         const feedEvent: FeedEvent = {
           ...event,
-          feedId: `fe-${++feedCounter}`,
+          feedId: `fe-${++feedCounterRef.current}`,
         };
         setFeedEvents((prev) => {
           const next = [...prev, feedEvent];
@@ -193,6 +186,13 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
         const latest = event.tick + 1;
         latestTickRef.current = latest;
         setLatestTick(latest);
+        refreshChronicle();
+        fetchRules()
+          .then((res) => {
+            setRules(res);
+            setRulesFailed(false);
+          })
+          .catch(() => setRulesFailed(true));
 
         if (isLive) {
           lastRefreshRef.current = performance.now();
@@ -204,10 +204,44 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
         refreshSoon();
       }
     },
-    [isLive, refreshLiveState, refreshSoon],
+    [isLive, refreshLiveState, refreshSoon, refreshChronicle],
   );
 
   const { status: connectionStatus } = useWebSocket({ onEvent, enabled: true });
+
+  // A vote changes the standing of a rule, and ignoring one emits no event
+  // of its own beyond the action
+  const lastVoteEventId = (() => {
+    for (let i = feedEvents.length - 1; i >= 0; i--) {
+      const ev = feedEvents[i];
+      if (
+        ev.type === BusEventType.RULE_PROPOSED ||
+        ev.type === BusEventType.RULE_ACCEPTED ||
+        ev.type === BusEventType.RULE_ESTABLISHED ||
+        (ev.type === BusEventType.ACTION_TAKEN &&
+          (ev.data.action === "accept_rule" || ev.data.action === "ignore_rule"))
+      ) {
+        return ev.feedId;
+      }
+    }
+    return null;
+  })();
+  useEffect(() => {
+    if (lastVoteEventId === null) return;
+    let stale = false;
+    fetchRules()
+      .then((res) => {
+        if (stale) return;
+        setRules(res);
+        setRulesFailed(false);
+      })
+      .catch(() => {
+        if (!stale) setRulesFailed(true);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [lastVoteEventId]);
 
   // ----- public actions ----------------------------------------------------
   // One selection at a time: an agent, or a tile while no agent is selected
@@ -258,7 +292,17 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       });
   }, []);
 
+  // ----- what the components read from the API -----------------------------
+  // A failed read rejects, and the component keeps what it had; null is an absence
+  const loadAgentDetail = useCallback((id: number): Promise<AgentDetailResponse | null> => fetchAgent(id), []);
+
+  const loadInteractions = useCallback(
+    (id: number, partnerId?: number): Promise<InteractionListResponse | null> => fetchAgentInteractions(id, partnerId),
+    [],
+  );
+
   // ----- context value -----------------------------------------------------
+  const rulesProvider = useCallback(() => rules, [rules]);
   const value: SimulationContextValue = {
     worldState,
     prevWorldState,
@@ -275,23 +319,16 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
     feedEvents,
     // A move takes less than a second to animate, however long a tick is
     tickInterval: isLive ? Math.min(tickInterval, LIVE_GLIDE_MS) : tickInterval,
+    rulesProvider,
+    rulesFailed,
+    ruleThreshold: config.threshold,
+    rulesEnabled: config.enabled,
+    milestones,
+    narratives,
+    loadAgentDetail,
+    loadInteractions,
+    problem: null,
   };
 
-  return (
-    <SimulationContext.Provider value={value}>
-      {children}
-    </SimulationContext.Provider>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Consumer hook
-// ---------------------------------------------------------------------------
-
-export function useSimulation(): SimulationContextValue {
-  const ctx = useContext(SimulationContext);
-  if (!ctx) {
-    throw new Error("useSimulation must be used within <SimulationProvider>");
-  }
-  return ctx;
+  return <SimulationContext.Provider value={value}>{children}</SimulationContext.Provider>;
 }

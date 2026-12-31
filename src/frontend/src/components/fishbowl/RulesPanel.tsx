@@ -11,16 +11,14 @@
  * have voted: it is established once enough of all agents have accepted it.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { fetchConfig, fetchRules } from "../../api/client";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { useIsClipped } from "../../hooks/useIsClipped";
-import { useSimulation } from "../../hooks/useSimulation";
+import { useSimulation } from "../../simulation/context";
 import type {
   AgentSummary,
   CollectiveRuleSchema,
   RuleListResponse,
 } from "../../types";
-import { BusEventType } from "../../types";
 
 // ---------------------------------------------------------------------------
 // Colours
@@ -311,75 +309,24 @@ export default function RulesPanel() {
     worldState,
     currentTick,
     isLive,
-    feedEvents,
     rulesProvider,
+    rulesFailed = false,
     ruleThreshold,
+    rulesEnabled = null,
+    replayInfo,
     selectAgent,
   } = useSimulation();
-  const [rules, setRules] = useState<RuleListResponse | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [configThreshold, setConfigThreshold] = useState<number | null>(null);
-  const [rulesEnabled, setRulesEnabled] = useState<boolean | null>(null);
   const [expandedId, setExpandedId] = useState<number | null>(null);
 
   const agents = worldState?.agents ?? [];
   const population = agents.length;
-  const threshold = rulesProvider ? (ruleThreshold ?? null) : configThreshold;
+  const threshold = ruleThreshold ?? null;
 
-  // A vote changes the standing of a rule. Ignoring one emits no event of its
-  // own, only the action, so that is watched for too.
-  const lastVoteEventId = useMemo(() => {
-    for (let i = feedEvents.length - 1; i >= 0; i--) {
-      const ev = feedEvents[i];
-      if (
-        ev.type === BusEventType.RULE_PROPOSED ||
-        ev.type === BusEventType.RULE_ACCEPTED ||
-        ev.type === BusEventType.RULE_ESTABLISHED ||
-        (ev.type === BusEventType.ACTION_TAKEN &&
-          (ev.data.action === "accept_rule" || ev.data.action === "ignore_rule"))
-      ) {
-        return ev.feedId;
-      }
-    }
-    return null;
-  }, [feedEvents]);
-
-  useEffect(() => {
-    if (rulesProvider) {
-      setRules(rulesProvider(currentTick));
-      return;
-    }
-    let stale = false;
-    fetchRules()
-      .then((res) => {
-        if (stale) return;
-        setRules(res);
-        setFailed(false);
-      })
-      .catch(() => {
-        if (!stale) setFailed(true);
-      });
-    return () => {
-      stale = true;
-    };
-  }, [rulesProvider, currentTick, lastVoteEventId]);
-
-  // The share of all agents that establishes a rule, and whether rules are
-  // part of this world at all, come from the configuration
-  useEffect(() => {
-    if (rulesProvider) return;
-    let stale = false;
-    fetchConfig()
-      .then((config) => {
-        if (stale) return;
-        setConfigThreshold(config.rule_establishment_threshold);
-        setRulesEnabled(config.enable_collective_rules);
-      })
-      .catch(() => {});
-    return () => {
-      stale = true;
-    };
-  }, [rulesProvider]);
+  // The rules as the provider has them: by the tick shown in a replay, the
+  // latest ones live. A vote changes the standing of a rule, and ignoring one
+  // emits no event of its own beyond the action, which the live provider watches
+  const rules = rulesProvider?.(currentTick) ?? null;
+  const failed = rulesFailed;
 
   const toggleExpanded = useCallback(
     (ruleId: number) => setExpandedId((open) => (open === ruleId ? null : ruleId)),
@@ -459,7 +406,7 @@ export default function RulesPanel() {
             {howEstablished}
           </p>
         )}
-        {!isLive && !rulesProvider && (
+        {!isLive && !replayInfo && (
           <p className="mt-0.5 text-xs leading-relaxed" style={{ color: C.inkLight }}>
             Votes as they stand now, not as they stood in tick {currentTick}.
           </p>

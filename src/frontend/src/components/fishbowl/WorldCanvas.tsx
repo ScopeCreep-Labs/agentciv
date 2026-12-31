@@ -20,7 +20,7 @@ import {
   useMemo,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import { useSimulation } from "../../hooks/useSimulation";
+import { useSimulation } from "../../simulation/context";
 import { useAnimation } from "../../hooks/useAnimation";
 import { agentLabel } from "./agentLabel";
 import type {
@@ -215,6 +215,7 @@ export default function WorldCanvas() {
     selectTile,
     feedEvents,
     tickInterval,
+    replayInfo,
   } = useSimulation();
 
   // ----- Camera state (zoom + pan) -----------------------------------------
@@ -466,7 +467,7 @@ export default function WorldCanvas() {
         ctx.fillStyle = C.inkMuted;
         ctx.font = '16px Inter, system-ui, sans-serif';
         ctx.textAlign = "center";
-        ctx.fillText("Connecting to simulation...", cw / 2, ch / 2);
+        ctx.fillText(replayInfo ? "Loading replay..." : "Connecting to simulation...", cw / 2, ch / 2);
         return;
       }
 

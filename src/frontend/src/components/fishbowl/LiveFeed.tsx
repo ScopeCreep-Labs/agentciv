@@ -7,7 +7,8 @@
  */
 
 import { useState, useRef, useEffect, useCallback } from "react";
-import { useSimulation, type FeedEvent } from "../../hooks/useSimulation";
+import { useSimulation, type FeedEvent } from "../../simulation/context";
+import type { FeedFilter } from "../../replay/params";
 import { BusEventType } from "../../types";
 
 // ---------------------------------------------------------------------------
@@ -161,16 +162,35 @@ function formatEvent(ev: FeedEvent): { primary: string; secondary?: string } {
 // Component
 // ---------------------------------------------------------------------------
 
-export default function LiveFeed() {
+type Filters = Record<EventCategory, boolean>;
+
+/** The four filters as a page's address says them: all, or one of the four. */
+function filtersOf(filter: FeedFilter): Filters {
+  return {
+    reasoning: filter === "all" || filter === "reasoning",
+    conversation: filter === "all" || filter === "conversation",
+    building: filter === "all" || filter === "building",
+    watcher: filter === "all" || filter === "watcher",
+  };
+}
+
+/** What a page's address can say of the four filters: all, one, or null for a mix. */
+export function filterOf(filters: Filters): FeedFilter | null {
+  const on = (Object.keys(filters) as EventCategory[]).filter((cat) => filters[cat]);
+  if (on.length === 4) return "all";
+  return on.length === 1 ? on[0] : null;
+}
+
+export interface LiveFeedProps {
+  initialFilter?: FeedFilter;
+  onFilterChange?: (filter: FeedFilter | null) => void;
+}
+
+export default function LiveFeed({ initialFilter = "all", onFilterChange }: LiveFeedProps) {
   const { feedEvents, selectAgent } = useSimulation();
 
   // Filter state
-  const [filters, setFilters] = useState<Record<EventCategory, boolean>>({
-    reasoning: true,
-    conversation: true,
-    building: true,
-    watcher: true,
-  });
+  const [filters, setFilters] = useState<Filters>(filtersOf(initialFilter));
 
   // Auto-scroll
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -198,7 +218,9 @@ export default function LiveFeed() {
   }, []);
 
   const toggleFilter = (cat: EventCategory) => {
-    setFilters((prev) => ({ ...prev, [cat]: !prev[cat] }));
+    const next: Filters = { ...filters, [cat]: !filters[cat] };
+    setFilters(next);
+    onFilterChange?.(filterOf(next));
   };
 
   // Filter events (hide tick_start/tick_end — they're infrastructure, not interesting)

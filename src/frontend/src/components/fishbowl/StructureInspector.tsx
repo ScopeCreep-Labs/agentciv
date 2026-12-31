@@ -6,7 +6,7 @@
  * data the viewer already holds, so live and replay behave the same.
  */
 
-import { useSimulation } from "../../hooks/useSimulation";
+import { useSimulation } from "../../simulation/context";
 import type { StructureSchema } from "../../types";
 
 // ---------------------------------------------------------------------------
