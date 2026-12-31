@@ -854,6 +854,17 @@ def _aside_directory(output_dir: Path) -> Path:
     return aside
 
 
+def _as_if_made(work: Path) -> None:
+    """Give the package the mode of a directory made here, not a work directory's private one.
+
+    A work directory is private by design; a package is published as any
+    directory the operator makes would be.
+    """
+    umask = os.umask(0)
+    os.umask(umask)
+    work.chmod(0o777 & ~umask)
+
+
 def _place(work: Path, output_dir: Path, replace: bool) -> None:
     _refuse_used_output(output_dir, replace)
     aside: Path | None = None
@@ -861,6 +872,7 @@ def _place(work: Path, output_dir: Path, replace: bool) -> None:
         aside = _aside_directory(output_dir)
         os.replace(output_dir, aside)
     try:
+        _as_if_made(work)
         os.replace(work, output_dir)
     except OSError as e:
         if aside is not None:

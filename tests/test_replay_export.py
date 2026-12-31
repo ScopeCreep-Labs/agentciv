@@ -788,6 +788,42 @@ def test_a_used_output_directory_is_refused_unless_it_holds_a_package_to_replace
     assert not list(tmp_path.glob(".package.old.*")) and not list(tmp_path.glob(".package.*.tmp"))
 
 
+def test_a_package_is_left_with_the_mode_of_a_directory_made_by_hand(tmp_path):
+    run = _run_in(tmp_path)
+    before = os.umask(0o027)
+    try:
+        export_package(run, tmp_path / "package")
+    finally:
+        os.umask(before)
+    # Not the private mode of the work directory it was written in: a web
+    # server running as another user has to read a published package
+    assert os.stat(tmp_path / "package").st_mode & 0o777 == 0o777 & ~0o027
+    assert os.stat(tmp_path / "package" / "manifest.json").st_mode & 0o777 == 0o666 & ~0o027
+    assert not list(tmp_path.glob(".package.*"))
+
+
+def test_a_package_whose_mode_cannot_be_set_leaves_the_one_it_was_to_replace_in_place(
+    tmp_path, monkeypatch
+):
+    run = _run_in(tmp_path)
+    out = tmp_path / "package"
+    export_package(run, out)
+    (out / "kept.txt").write_text("the package that was there")
+    chmod = Path.chmod
+
+    def refusing(path: Path, mode: int, **kwargs):
+        if path.name.startswith(".package.") and path.suffix == ".tmp":
+            raise PermissionError("not yours to change")
+        return chmod(path, mode, **kwargs)
+
+    monkeypatch.setattr(Path, "chmod", refusing)
+    with pytest.raises(ExportError) as failed:
+        export_package(run, out, ExportOptions(replace=True))
+    assert "could not be put in place" in str(failed.value)
+    assert (out / "kept.txt").read_text() == "the package that was there", "the old package is back"
+    assert not list(tmp_path.glob(".package.*")), "and nothing is left beside it"
+
+
 def test_a_work_directory_a_killed_export_left_is_removed_and_an_output_path_that_is_a_file_is_refused(
     tmp_path,
 ):
