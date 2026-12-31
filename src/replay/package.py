@@ -11,13 +11,14 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import tempfile
 import tomllib
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,10 @@ _DEFAULT_MODEL_KEYS = (
 # whose ticks take a second or more, the tick loop cannot write two of them
 # within a second
 _TOGETHER_SECONDS = 1.0
+# A line of a dated log a minute or more behind the one before it means the
+# clock was put back (the seasonal change is an hour); a line a little behind
+# is a line out of order, for one handler writes the lines in turn
+_CLOCK_PUT_BACK = 60
 
 
 class ExportOptions:
@@ -135,6 +140,31 @@ def _unavailable(manifest: dict, where: str = "") -> list[dict]:
     return found
 
 
+def _end_read(known_from: str) -> str:
+    """One end of the run's times, named by where its time is known from."""
+    return "written_at" if known_from == _FROM_OWN else "file time"
+
+
+def _ends_read(first: str, last: str) -> str:
+    """Both ends of the run's times, named by where each is known from."""
+    if first == last:
+        return f"the first and the last snapshot's {_end_read(first)}"
+    return f"the first snapshot's {_end_read(first)} and the last snapshot's {_end_read(last)}"
+
+
+def _lines_of(run_log: dict) -> str:
+    """The run log's lines, named by whether they carried their dates."""
+    stamped, dated = run_log.get("stamped_lines", 0), run_log.get("dated_lines", 0)
+    if stamped and dated == stamped:
+        return "dated lines"
+    if dated:
+        return (
+            "dated and undated lines (the first dated line is read as the same day, or the day "
+            "after the last undated one, so days between them are not counted)"
+        )
+    return "timestamped lines"
+
+
 def _iso(timestamp: float) -> str:
     return datetime.fromtimestamp(timestamp, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -195,14 +225,37 @@ def _find(roots: tuple[Path, ...], name: str) -> Path | None:
     return None
 
 
-def _load_snapshots(state_dir: Path) -> dict[int, tuple[dict, float]]:
-    """The snapshots by tick, each with the time its file was written."""
+def _when_written(data: dict, path: Path) -> tuple[float, str]:
+    """When a snapshot was written, and where that is known from.
+
+    A snapshot of a run made since the engine wrote ``written_at`` says so
+    itself. One from before has only its file's time, which a copy can lose;
+    one that says something that is not a time has that too, and says so.
+    """
+    own = data.get("written_at")
+    if isinstance(own, int | float) and not isinstance(own, bool) and math.isfinite(own):
+        try:
+            datetime.fromtimestamp(own, tz=UTC)
+        except (OverflowError, OSError, ValueError):
+            own = None
+    else:
+        own = None
+    if own is not None:
+        return float(own), _FROM_OWN
+    if "written_at" in data:
+        return path.stat().st_mtime, _FROM_FILE_UNREADABLE
+    return path.stat().st_mtime, _FROM_FILE
+
+
+def _load_snapshots(state_dir: Path) -> tuple[dict[int, dict], dict[int, tuple[float, str]]]:
+    """The snapshots by tick, and for each when it was written and where that is known from."""
     files = sorted((state_dir / "snapshots").glob("tick_*.json"))
     if not files:
         raise ExportError(
             f"No snapshots found in {state_dir / 'snapshots'}. Was the simulation run with --record?"
         )
-    snapshots: dict[int, tuple[dict, float]] = {}
+    snapshots: dict[int, dict] = {}
+    written: dict[int, tuple[float, str]] = {}
     for path in files:
         try:
             data = json.loads(_read(path))
@@ -218,8 +271,9 @@ def _load_snapshots(state_dir: Path) -> dict[int, tuple[dict, float]]:
                 f"The snapshot {path.name} says it holds tick {tick}: its name and its content disagree, "
                 "so which tick it shows cannot be known."
             )
-        snapshots[tick] = (data, path.stat().st_mtime)
-    return snapshots
+        snapshots[tick] = data
+        written[tick] = _when_written(data, path)
+    return snapshots, written
 
 
 def _load_jsonl(path: Path | None) -> tuple[list[dict], int]:
@@ -296,10 +350,14 @@ class _Config:
 
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-_STAMPED = re.compile(r"^(\d{2}):(\d{2}):(\d{2}) ")
+# "HH:MM:SS [logger] LEVEL: message", or with the date before the time: the
+# engine's lines carry it since it began to write the date
+_STAMPED = re.compile(r"^(?:(\d{4}-\d{2}-\d{2}) )?(\d{2}):(\d{2}):(\d{2}) ")
 # "HH:MM:SS [logger] LEVEL: Resumed from tick N": the engine's own line, not a
 # report that quotes the phrase
-_RESUMED = re.compile(r"^\d{2}:\d{2}:\d{2} \[[^\]]+\] \w+: Resumed from tick (\d+)")
+_RESUMED = re.compile(
+    r"^(?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}:\d{2} \[[^\]]+\] \w+: Resumed from tick (\d+)"
+)
 _ENDED = re.compile(r"Simulation ended\. Ran (\d+) ticks \(tick (\d+) -> (\d+)\)")
 
 
@@ -308,8 +366,21 @@ def _read_run_log(path: Path | None) -> dict:
 
     A segment runs from its first timestamped line to its last, and ends
     where the log says the simulation ended, or where a resume begins the
-    next. The lines carry a time of day and no date: a time far enough back
-    is a day turned, and a small step back is a line out of order.
+    next. The engine writes the date before the time in every line since it
+    began to; before that, a time of day alone.
+
+    With the date, a day turned is read from the date. A line a minute or
+    more behind the one before it, on its day or across midnight, is a clock
+    put back, and time goes on from the new reading; a line a little behind
+    is out of order, as is a line of an earlier date at nearly the same
+    time, and neither moves a clock. Without the date, a step nearly a day
+    back is a day turned and a small step back is a line out of order. Where
+    one log holds both forms, the first dated line is read as the same day,
+    or the day after the last undated one; and an undated day turned after
+    a dated line turns the day for the next dated one too.
+
+    The log's times are the clock of the machine that ran it, local time
+    with no zone. Only differences within the log are measured.
     """
     out: dict = {
         "path": path,
@@ -317,16 +388,22 @@ def _read_run_log(path: Path | None) -> dict:
         "segments": [],
         "running_seconds": None,
         "wall_seconds": None,
+        "stamped_lines": 0,
+        "dated_lines": 0,
     }
     if path is None:
         return out
     absolute: int | None = None
-    previous: int | None = None
+    reference: int | None = None
+    day: int | None = None
     first: int | None = None
     last: int | None = None
     segment_first: int | None = None
     segment_last: int | None = None
     segment_from: int | None = None
+    # The line of an earlier date that moved no clock, waiting for the next
+    # line to agree: its day, its time, and the clock's place when it came
+    pending_back: tuple[int, int, int] | None = None
 
     def close(to_tick: int | None, ran: int | None, ended: bool) -> None:
         nonlocal segment_first, segment_last
@@ -347,22 +424,74 @@ def _read_run_log(path: Path | None) -> dict:
         line = _ANSI.sub("", raw)
         stamped = _STAMPED.match(line)
         if stamped:
-            hours, minutes, seconds = (int(g) for g in stamped.groups())
-            today = hours * 3600 + minutes * 60 + seconds
+            date_text, hours, minutes, seconds = stamped.groups()
+            time_of_day = int(hours) * 3600 + int(minutes) * 60 + int(seconds)
+            out["stamped_lines"] += 1
+            this_day: int | None = None
+            if date_text:
+                try:
+                    this_day = date.fromisoformat(date_text).toordinal()
+                except ValueError:
+                    this_day = None  # an impossible date is no date
+            out["dated_lines"] += this_day is not None
+            put_back = False
+            turned = False
             if absolute is None:
-                absolute = today
-                previous = today
-            else:
-                step = today - previous  # type: ignore[operator]
-                if step < 0:
-                    if step + 86400 < -step:
-                        # Nearly a day back: a day turned
-                        absolute += step + 86400
-                        previous = today
-                    # A little back: a line out of order, which moves no clock
+                absolute = time_of_day
+                reference = time_of_day
+            elif this_day is not None and day is not None:
+                if (
+                    pending_back is not None
+                    and this_day == pending_back[0]
+                    and time_of_day >= pending_back[1]
+                ):
+                    # A line before, of this earlier date, moved no clock; this
+                    # one agrees with it, so the date really went back, and time
+                    # goes on from that line, whatever was read between them
+                    day, reference, absolute = this_day, pending_back[1], pending_back[2]
+                pending_back = None
+                # How far behind the one before it, by date and clock together
+                behind = (day - this_day) * 86400 + (reference - time_of_day)  # type: ignore[operator]
+                if this_day > day:
+                    absolute += (this_day - day) * 86400 + (time_of_day - reference)  # type: ignore[operator]
+                    reference = time_of_day
+                elif behind <= 0:
+                    # The same day, forward by the clock
+                    absolute += time_of_day - reference  # type: ignore[operator]
+                    reference = time_of_day
+                elif _CLOCK_PUT_BACK <= behind < 86400:
+                    # Behind by a minute or more and less than a day: the clock
+                    # was put back, and time goes on from its new reading
+                    reference = time_of_day
+                    put_back = True
                 else:
+                    # An earlier date at nearly the same time: a line out of
+                    # order, which moves no clock, unless the next line agrees
+                    # with its date
+                    pending_back = (this_day, time_of_day, absolute)
+                # A little behind: a line out of order, which moves no clock
+            elif this_day is not None:
+                # The first dated line places the day: the same day while the
+                # clock has not gone back, and the day after once it has
+                forward = time_of_day - reference  # type: ignore[operator]
+                absolute += forward if forward >= 0 else forward + 86400
+                reference = time_of_day
+            else:
+                step = time_of_day - reference  # type: ignore[operator]
+                if step >= 0:
                     absolute += step
-                    previous = today
+                    reference = time_of_day
+                elif step + 86400 < -step:
+                    # Nearly a day back: a day turned
+                    absolute += step + 86400
+                    reference = time_of_day
+                    turned = day is not None
+                # A little back: a line out of order, which moves no clock
+                # and leaves the reference where it was
+            if turned:
+                day = day + 1  # type: ignore[operator]
+            if this_day is not None and (put_back or day is None or this_day >= day):
+                day = this_day
             first = absolute if first is None else first
             last = absolute
             resumed = _RESUMED.search(line)
@@ -375,7 +504,8 @@ def _read_run_log(path: Path | None) -> dict:
                 out["resumes"].append(
                     {
                         "tick": int(resumed.group(1)),
-                        "at": f"{hours:02d}:{minutes:02d}:{seconds:02d}",
+                        "at": (f"{date_text} " if this_day is not None else "")
+                        + f"{int(hours):02d}:{int(minutes):02d}:{int(seconds):02d}",
                     }
                 )
             else:
@@ -424,10 +554,36 @@ def _bursts(times: dict[int, float]) -> list[list[int]]:
     return bursts
 
 
-def _written_anomalies(times: dict[int, float]) -> list[dict]:
-    """What the file times of the snapshots show about how they were written."""
+_FROM_FILE = "derived: the file's time"
+_FROM_FILE_UNREADABLE = "derived: the file's time; the snapshot's written_at could not be read"
+_FROM_OWN = "recorded: the snapshot's written_at"
+
+
+def _time_known_from(ticks: list[int], known_from: dict[int, str] | None) -> str:
+    """In words, which kinds of time the ticks' times are."""
+    kinds = {known_from.get(tick, _FROM_FILE) for tick in ticks} if known_from else {_FROM_FILE}
+    if kinds == {_FROM_OWN}:
+        return "the snapshots' own written_at"
+    if _FROM_OWN in kinds:
+        return "written_at where the snapshots have it, file times where they do not"
+    return "file times"
+
+
+def _written_anomalies(
+    times: dict[int, float], known_from: dict[int, str] | None = None
+) -> list[dict]:
+    """What the times the snapshots were written show about how they were written."""
     found: list[dict] = []
     ticks = sorted(times)
+    unreadable = [tick for tick in ticks if (known_from or {}).get(tick) == _FROM_FILE_UNREADABLE]
+    if unreadable:
+        found.append(
+            {
+                "kind": "snapshot_time_unreadable",
+                "ticks": unreadable,
+                "source": "derived: written_at is not a time that can be read; the file's time stands in",
+            }
+        )
     missing = sorted(set(range(ticks[0], ticks[-1] + 1)) - set(ticks))
     if missing:
         found.append(
@@ -446,7 +602,10 @@ def _written_anomalies(times: dict[int, float]) -> list[dict]:
                 "ticks": burst,
                 "at": _iso(latest),
                 "span_seconds": round(latest - earliest, 3),
-                "source": "derived: file times; written under a second apart, where a tick of this run took longer",
+                "source": (
+                    f"derived: {_time_known_from(burst, known_from)}; written under a second apart, "
+                    "where a tick of this run took longer"
+                ),
             }
         )
     for a in ticks:
@@ -458,7 +617,10 @@ def _written_anomalies(times: dict[int, float]) -> list[dict]:
                     "ticks": [a],
                     "written_after_ticks": written_before_it,
                     "at": _iso(times[a]),
-                    "source": "derived: file times; written after the snapshots of later ticks",
+                    "source": (
+                        f"derived: {_time_known_from([a], known_from)}; written after the snapshots "
+                        "of later ticks"
+                    ),
                 }
             )
     return found
@@ -762,10 +924,11 @@ def export_package(run_dir: Path, output_dir: Path, options: ExportOptions | Non
                     f"the text supplied, {found[1]} characters in",
                     "The text is published as written, so reword it; it cannot be accepted.",
                 )
-    snapshots = _load_snapshots(state_dir)
+    snapshots, written = _load_snapshots(state_dir)
     ticks = sorted(snapshots)
     min_tick, max_tick = ticks[0], ticks[-1]
-    times = {tick: snapshots[tick][1] for tick in ticks}
+    times = {tick: written[tick][0] for tick in ticks}
+    known_from = {tick: written[tick][1] for tick in ticks}
 
     # ---- what the run recorded ------------------------------------------------
     bus_path = _find(roots, "bus_events.jsonl") or _find(roots, "events.jsonl")
@@ -797,7 +960,7 @@ def export_package(run_dir: Path, output_dir: Path, options: ExportOptions | Non
     try:
         agent_ticks: dict[int, list[int]] = {}
         for tick in ticks:
-            snapshot = snapshots[tick][0]
+            snapshot = snapshots[tick]
             world = dict(snapshot)
             agents = snapshot.get("agents")
             if not isinstance(agents, dict):
@@ -820,7 +983,7 @@ def export_package(run_dir: Path, output_dir: Path, options: ExportOptions | Non
             for start in range(present[0], present[-1] + 1, chunk_ticks):
                 end = min(start + chunk_ticks - 1, present[-1])
                 chunk = {
-                    str(tick): snapshots[tick][0]["agents"][str(who)]
+                    str(tick): snapshots[tick]["agents"][str(who)]
                     for tick in present
                     if start <= tick <= end
                 }
@@ -830,7 +993,7 @@ def export_package(run_dir: Path, output_dir: Path, options: ExportOptions | Non
             _dump(work, EVENTS_PATTERN.format(tick=tick), tick_events)
 
         # Conversations per agent; a message to all reaches every agent alive at its tick
-        alive_at = {tick: {int(who) for who in snapshots[tick][0]["agents"]} for tick in ticks}
+        alive_at = {tick: {int(who) for who in snapshots[tick]["agents"]} for tick in ticks}
         conversations: dict[int, list[dict]] = {}
         for message in kept_messages:
             receivers = [_int(message.get("receiver_id"))]
@@ -848,11 +1011,12 @@ def export_package(run_dir: Path, output_dir: Path, options: ExportOptions | Non
         # ---- nothing may leave the run that should not --------------------------
         index: list[dict] = []
         reviewed: list[dict] = []
-        written = sorted(
+        world_ticks = {WORLD_PATTERN.format(tick=tick): tick for tick in ticks}
+        written_files = sorted(
             (p for p in work.rglob("*") if p.is_file()),
             key=lambda p: p.relative_to(work).as_posix(),
         )
-        for path in written:
+        for path in written_files:
             relative = path.relative_to(work).as_posix()
             reviewed.extend(
                 _noted(
@@ -863,9 +1027,16 @@ def export_package(run_dir: Path, output_dir: Path, options: ExportOptions | Non
                 )
             )
             data = path.read_bytes()
-            index.append(
-                {"path": relative, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
-            )
+            entry: dict = {
+                "path": relative,
+                "bytes": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+            tick = world_ticks.get(relative)
+            if tick is not None:
+                entry["written_at"] = _iso(times[tick])
+                entry["written_from"] = known_from[tick]
+            index.append(entry)
         checksums = "".join(f"{entry['sha256']}  {entry['path']}\n" for entry in index)
         (work / CHECKSUMS_PATH).write_text(checksums, encoding="utf-8")
 
@@ -880,11 +1051,20 @@ def export_package(run_dir: Path, output_dir: Path, options: ExportOptions | Non
             start_field = _recorded(_iso(started), "the first bus event's timestamp")
             complete_field = _recorded(_iso(completed), "the last bus event's timestamp")
         else:
+            # No events to say: the first and the last snapshot do, each by the
+            # time it has, itself where it can
             started, completed = times[min_tick], times[max_tick]
-            start_field = _derived(_iso(started), "the earliest snapshot's file time")
-            complete_field = _derived(_iso(completed), "the last snapshot's file time")
-
-        anomalies: list[dict] = list(_written_anomalies(times))
+            start_field = (
+                _recorded(_iso(started), "the first snapshot's written_at")
+                if known_from[min_tick] == _FROM_OWN
+                else _derived(_iso(started), "the first snapshot's file time")
+            )
+            complete_field = (
+                _recorded(_iso(completed), "the last snapshot's written_at")
+                if known_from[max_tick] == _FROM_OWN
+                else _derived(_iso(completed), "the last snapshot's file time")
+            )
+        anomalies: list[dict] = list(_written_anomalies(times, known_from))
         if calls:
             lost = sum(1 for c in calls if c.get("fallback") is True)
             if lost:
@@ -958,7 +1138,7 @@ def export_package(run_dir: Path, output_dir: Path, options: ExportOptions | Non
         if run_log["running_seconds"] is not None:
             running = _derived(
                 run_log["running_seconds"],
-                "the run log's timestamped lines, from each segment's first to its last",
+                f"the run log's {_lines_of(run_log)}, from each segment's first to its last",
             )
         elif run_log["path"] is None:
             running = _missing("the run kept no log to read the segments from")
@@ -966,14 +1146,21 @@ def export_package(run_dir: Path, output_dir: Path, options: ExportOptions | Non
             running = _missing("the run log has no segment with timestamped lines to read")
         if run_log["wall_seconds"] is not None:
             wall = _derived(
-                run_log["wall_seconds"], "the run log's first and last timestamped lines"
+                run_log["wall_seconds"], f"the run log's first and last {_lines_of(run_log)}"
             )
-        elif start_field["source"].startswith("recorded"):
+        elif stamps:
             wall = _derived(completed - started, "the first and last bus event timestamps")
+        elif completed < started:
+            wall = _missing(
+                "the last snapshot was written before the first was, by the times at hand: "
+                "a copy without its times, or a clock that went back"
+            )
         else:
-            wall = _missing("no times to measure the run from end to end")
+            wall = _derived(
+                completed - started, _ends_read(known_from[min_tick], known_from[max_tick])
+            )
 
-        last_snapshot = snapshots[max_tick][0]
+        last_snapshot = snapshots[max_tick]
         grid = (
             _recorded(
                 {

@@ -49,7 +49,9 @@ from the tick it appears in: the files of the tick are the whole of the
 evidence, and nothing from a later tick stands in for an earlier one.
 
 **Integrity.** `files.index.value` holds the path, the byte size and the
-SHA-256 of every file of the package but the manifest and the checksum file,
+SHA-256 of every file of the package but the manifest and the checksum file
+(and, for each world file, when its snapshot was written and where that is
+known from),
 and `checksums.json` holds the same digests as `sha256sum` writes them, so
 a package can be checked on disk with `sha256sum -c checksums.json` run
 from inside it. A viewer may check a file's digest as

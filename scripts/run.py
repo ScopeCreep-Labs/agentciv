@@ -114,6 +114,19 @@ def _format_direction(direction: tuple[int, int] | None) -> str:
     return names.get((dx, dy), f"({dx},{dy})")
 
 
+LOG_FORMAT = "%(asctime)s [%(name)s] %(levelname)s: %(message)s"
+# The date is in every line: a log of times of day alone cannot tell a day
+# turned from a line out of order, nor say when the run happened
+LOG_DATEFMT = "%Y-%m-%d %H:%M:%S"
+
+
+def configure_logging(level_name: str) -> int:
+    """The run log, each line with its date and its time. Returns the level set."""
+    level = getattr(logging, level_name.upper(), logging.INFO)
+    logging.basicConfig(level=level, format=LOG_FORMAT, datefmt=LOG_DATEFMT)
+    return level
+
+
 def make_cli_subscriber(config: SimulationConfig, world_state: WorldState):
     """Create a sync event bus subscriber that prints formatted CLI output.
 
@@ -535,12 +548,7 @@ async def async_main() -> None:
         config.ticks_per_real_minute = 0
 
     # ---- Logging ----
-    log_level = getattr(logging, config.log_level.upper(), logging.INFO)
-    logging.basicConfig(
-        level=log_level,
-        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
-        datefmt="%H:%M:%S",
-    )
+    configure_logging(config.log_level)
     logger = logging.getLogger("agent_civilisation")
 
     # ---- Generate world ----

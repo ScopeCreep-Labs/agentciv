@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import re
 from dataclasses import asdict
 from pathlib import Path
@@ -536,6 +537,8 @@ def save_state(world_state: WorldState, path: str | Path) -> None:
 
     encoder = SimulationEncoder()
     data = encoder.default(world_state)
+    # The record says when it was written: a file's own time is lost by a copy
+    data["written_at"] = time.time()
 
     target = path / "world_state.json"
     tmp = path / "world_state.json.tmp"
@@ -571,6 +574,9 @@ def save_tick_snapshot(world_state: WorldState, path: str | Path) -> None:
 
     encoder = SimulationEncoder()
     data = encoder.default(world_state)
+    # The record says when it was written: a file's own time is lost by a copy,
+    # and it is the only evidence of a snapshot written after the fact
+    data["written_at"] = time.time()
 
     with open(tmp, "w") as f:
         json.dump(data, f, cls=SimulationEncoder)

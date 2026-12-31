@@ -167,12 +167,18 @@ def _recorded_run(root: Path, ticks: int = 4) -> SimulationConfig:
         ),
     )
 
-    # File times: five minutes apart, with ticks 1 and 2 rewritten just before tick 3
+    # A run from before a snapshot said when it was written: the file's time is
+    # all the evidence there is. Five minutes apart, with ticks 1 and 2
+    # rewritten just before tick 3
     for tick in range(ticks):
+        path = state_dir / "snapshots" / f"tick_{tick:04d}.json"
+        data = json.loads(path.read_text())
+        data.pop("written_at", None)
+        path.write_text(json.dumps(data), encoding="utf-8")
         at = BASE + tick * 300
         if tick in (1, 2):
             at = BASE + 2 * 300 + 290 + tick * 0.05
-        os.utime(state_dir / "snapshots" / f"tick_{tick:04d}.json", (at, at))
+        os.utime(path, (at, at))
     return config
 
 
@@ -898,7 +904,7 @@ def test_a_run_without_logs_still_exports_and_names_what_is_missing(tmp_path):
     assert {"files.events", "files.conversations", "files.chronicle"} <= {
         u["field"] for u in manifest["unavailable"]
     }
-    assert manifest["time"]["started"]["source"] == "derived: the earliest snapshot's file time"
+    assert manifest["time"]["started"]["source"] == "derived: the first snapshot's file time"
 
 
 # --- What the file times and the run log show -------------------------------------------

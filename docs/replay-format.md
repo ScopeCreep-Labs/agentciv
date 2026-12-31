@@ -67,9 +67,9 @@ had. `unavailable` lists every field of the last kind, with its reason.
 | Group | Holds | Where it comes from |
 |---|---|---|
 | `experiment` | `id`, `title` | supplied; a title otherwise from the first line of `config.yaml` |
-| `time` | `started`, `completed` | the earliest and the latest bus event timestamp; otherwise the file times of the first and last snapshot |
+| `time` | `started`, `completed` | the earliest and the latest bus event timestamp; otherwise the first and the last snapshot's own `written_at`, and for a run from before their file times |
 | `ticks` | `min`, `max`, how many snapshots | the snapshots |
-| `runtime` | `running_seconds`, `wall_seconds`, the segments | `run.log`: each segment from its first timestamped line to its last, closed by the log's own "Simulation ended" line (`ended: true`) or by a resume or the end of the file (`ended: false`); without a log, the wall from the event timestamps |
+| `runtime` | `running_seconds`, `wall_seconds`, the segments | `run.log`: each segment from its first timestamped line to its last, closed by the log's own "Simulation ended" line (`ended: true`) or by a resume or the end of the file (`ended: false`). Without a log the wall comes from the events' timestamps, or without events from the first and the last snapshot, by the time each has, each end named by where its time is known from; where the last is written before the first by the times at hand, there is no wall to give, and it says so. The source says what was read, and, for a log of both kinds, how its days were placed |
 | `source` | `repository_url`, `upstream_url`, `engine_version`, `commit`, `commit_window` | supplied, or `pyproject.toml` at export; the run records neither the version nor the commit it ran with |
 | `models` | the provider, each backend's model and settings, which agents were assigned to which | `config.yaml`, without endpoints, key names and local paths |
 | `seed` | | never recorded: the engine has none |
@@ -80,7 +80,7 @@ had. `unavailable` lists every field of the last kind, with its reason.
 | `limitations` | what a reader should know | supplied |
 | `reviewed_findings` | secrets looked at and meant to be kept | supplied, through `--accept` |
 | `viewer` | the grid, the rule establishment threshold, each agent's first and last tick | the snapshots and `config.yaml` |
-| `files` | the patterns and ranges of every kind of file, `index` with the path, byte size and SHA-256 of every file but the manifest and the checksum file, and the checksum file | written by the export |
+| `files` | the patterns and ranges of every kind of file, `index` with the path, byte size and SHA-256 of every file but the manifest and the checksum file, each world file's `written_at` with `written_from`, and the checksum file | written by the export; the times from the snapshots, or from their files for a run from before |
 | `unavailable` | every field with no value, and why | |
 | `generated` | by what, when, from which version and commit of the exporter | |
 
@@ -90,32 +90,72 @@ completion, and those that landed while it ran. It says so in its source. A
 run that restarted several times may have run different code in each
 segment.
 
-The run log's lines carry a time of day and no date. A time nearly a day
-behind the one before it is read as a day turned, and a small step back as
-a line out of order; a clock put back by hours, or a line out of order
+The run log's lines carry their date, and before the engine wrote it they
+carried a time of day alone. With the date, a day turned is read from the
+date; a line a minute or more behind the one before it, on its day or
+across midnight, is a clock put back, and time goes on from the new
+reading; a line a little behind, or of an earlier date at nearly the same
+time, is out of order and moves no clock. Without the date, a time nearly a
+day behind the one before it is read as a day turned, and a small step back
+as a line out of order; a clock put back by hours, or a line out of order
 across midnight, cannot be told from these, and the running time of such a
-segment is then wrong by the size of the change.
+segment is then wrong by the size of the change. Where one log holds both
+forms, the first dated line is read as the same day, or the day after the
+last undated one, and the source under `runtime` says so.
 
-### How the derived anomalies are read
+The run log's times are the clock of the machine that ran it: local time,
+with no zone. Only differences within the log are measured. The `at` of a
+resume is that time, as logged; every other time in the manifest is UTC.
+Where that clock changes with the seasons, the hour it goes back is read
+as a clock put back, and the time between the last line before the change
+and the first after it is not to be had; the hour it springs forward is
+counted as an hour of running. A date that goes back by more than a day
+with the clock is believed once the next line agrees with it.
+
+## How the derived anomalies are read
 
 - *Snapshots written together:* in a run where some consecutive snapshots
   are a second or more apart, the tick loop cannot write two within a
   second. A run of consecutive snapshots written under a second apart was
   written together, after the fact; the anomaly names the ticks and when
   the last was written. In a run too fast to tell, nothing is said. The
-  first tick a resumed run wrote may have been rewritten too, and file
-  times alone cannot show it: that is for the operator's `--intervention`.
+  times read are the snapshots' own `written_at` where they have it, and
+  else their files' times; the anomaly says which. The
+  first tick a resumed run wrote may have been rewritten too. A resume
+  saves the resumed tick's snapshot again before the first new tick runs,
+  so that snapshot's `written_at` is the resume: a record says when it was
+  last written, and its first writing is not to be had. What was done is
+  for the operator's `--intervention`.
   A re-save slower than a tick a second is invisible, unless it was made
   after later ticks had been written.
 - *Snapshots missing:* the ticks between the first and the last that have
   no snapshot.
-- *A snapshot written after later ticks:* one whose file time is later than
-  that of a snapshot of a tick after it.
+- *A snapshot written after later ticks:* one whose time, its own or its
+  file's, is later than that of a snapshot of a tick after it.
+- *A snapshot time unreadable:* one whose `written_at` is not a time that
+  can be read; its file's time stands in, and says so.
 - *Model calls lost to a fallback:* the calls in `llm_calls.jsonl` marked
   `fallback`, of all the calls.
 - *Unreadable lines:* lines of a log that are not a record, by file.
 
 These say what the files show. What was done is for the operator to say.
+
+## When a snapshot was written
+
+The engine writes into every snapshot the moment the file was written:
+`written_at`, the epoch time at its top level, beside the tick. It cannot
+be lost by a copy. The manifest's index shows it for each world file, to
+the second, with `written_from: "recorded: the snapshot's written_at"`,
+and the world file itself carries it whole. A snapshot from before the
+engine wrote it says nothing, and its file's time is all the evidence
+there is: the index shows that, with `written_from: "derived: the file's
+time"`. A run begun before and resumed after has both, each read its own
+way. A `written_at` that is not a time that can be read is named under
+`anomalies`, and the file's time stands in. A checkpoint
+(`world_state.json`) carries `written_at` too, that of its last save.
+
+A record of a run from before that is to be copied must be copied with its
+file times kept (`cp -a`), or exported first.
 
 ## Exporting a run
 
@@ -149,7 +189,7 @@ output directory that holds files is refused unless it holds a package and
 put in its place, and back if that fails.
 
 The export takes about nine seconds on a run of seventy ticks and thirteen
-agents, and writes about 180 files and a manifest of 45 KB.
+agents, and writes about 180 files and a manifest of 53 KB.
 
 A file that is not text in UTF-8 stops the export, named; a byte order mark
 at the start of a file is allowed.
