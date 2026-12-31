@@ -9,10 +9,13 @@ all read a package the same way.
 ## Reading a package
 
 **The manifest comes first.** A viewer fetches `manifest.json` and nothing
-else until it has it. It reads a package whose `format` is `agentciv-replay`
-and whose `format_version` is a major version it knows; of another version
-it says so in words and loads nothing. A `metadata.json` without a `format`
-field is the older layout, read as described below.
+else until it has it, and fetches it afresh each time (the browser's
+`cache: "no-cache"`), so that a corrected package is seen. It reads a
+package whose `format` is `agentciv-replay` and whose `format_version` is a
+major version it knows; of another version it says so in words and loads
+nothing. A `metadata.json` without a `format` field is the older layout,
+read as described below. A file that is missing, unreadable, or holds
+another tick's record is named by its path, and nothing stands in for it.
 
 **Files are named from the manifest, never guessed.** Each group under
 `files` is either an object with a `value` or one with a `reason`. A
@@ -30,8 +33,10 @@ A world file exists for each tick from `files.world.value.first_tick` to
 `last_tick` when `ticks.value.snapshots` equals `last_tick - first_tick + 1`;
 where it is fewer, the ticks without one are named in `anomalies` as
 `snapshots_missing`, and a viewer has nothing to show for them. An events
-file exists only for a tick that has events: a missing one means the tick
-had none. An agent's files cover its ticks from
+file exists only for a tick that has events: the index says which ticks
+have one, so a tick with none had no events, while an events file the
+index lists and does not have is named as missing. An agent's files cover
+its ticks from
 `viewer.agents[id].first_tick` to `last_tick`, in ranges of
 `files.agents.value.chunk_ticks` counted from its first tick. An agent has
 no conversations file when it never spoke or heard.
@@ -70,3 +75,7 @@ A `metadata.json` without `format` describes chunks of ticks. Its
 events for a range of ticks; `chronicle.json` and `messages.json` sit
 beside it. There is no manifest, so nothing can be said of where the run
 came from; a viewer shows the run and says that its provenance is unknown.
+Nothing says when an agent was alive either, so a viewer reads the
+snapshot files at open to learn it, and one that cannot be read is left
+out: a tick missing between its neighbours is named when it is asked for,
+and the rest of the run plays.
