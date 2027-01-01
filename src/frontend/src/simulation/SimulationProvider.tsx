@@ -28,7 +28,7 @@ import {
   fetchState,
 } from "../api/client";
 import { useWebSocket, type ConnectionStatus } from "../api/websocket";
-import { type FeedEvent, SimulationContext, type SimulationContextValue } from "./context";
+import { type BottomPanel, type FeedEvent, feedEventOf, SimulationContext, type SimulationContextValue } from "./context";
 
 /** How often, at most, the live view refetches the state while events arrive. */
 const LIVE_REFRESH_MS = 1000;
@@ -44,6 +44,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
   const [prevWorldState, setPrevWorldState] = useState<WorldStateResponse | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<number | null>(null);
   const [selectedTile, setSelectedTile] = useState<Position | null>(null);
+  const [panel, setPanel] = useState<BottomPanel>("spotlight");
   const [isLive, setIsLive] = useState(true);
   const [feedEvents, setFeedEvents] = useState<FeedEvent[]>([]);
   const latestTickRef = useRef(0);
@@ -161,10 +162,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
     (event: BusEventSchema) => {
       // Always accumulate feed events (even in historical mode, for context)
       if (isLive) {
-        const feedEvent: FeedEvent = {
-          ...event,
-          feedId: `fe-${++feedCounterRef.current}`,
-        };
+        const feedEvent: FeedEvent = feedEventOf(event, `fe-${++feedCounterRef.current}`);
         setFeedEvents((prev) => {
           const next = [...prev, feedEvent];
           return next.length > MAX_FEED ? next.slice(next.length - MAX_FEED) : next;
@@ -312,6 +310,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
     selectTile,
     isLive,
     currentTick,
+    firstTick: 0,
     latestTick,
     seekToTick,
     goLive,
@@ -328,6 +327,8 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
     loadAgentDetail,
     loadInteractions,
     problem: null,
+    panel,
+    selectPanel: setPanel,
   };
 
   return <SimulationContext.Provider value={value}>{children}</SimulationContext.Provider>;

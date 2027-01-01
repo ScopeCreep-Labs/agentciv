@@ -25,7 +25,7 @@ import Chronicle from "./Chronicle";
 import RulesPanel from "./RulesPanel";
 import SpotlightPanel from "./SpotlightPanel";
 import TimelineScrubber from "./TimelineScrubber";
-import { useSimulation } from "../../simulation/context";
+import { type BottomPanel, useSimulation } from "../../simulation/context";
 import { BusEventType } from "../../types";
 import type { FeedFilter } from "../../replay/params";
 
@@ -42,24 +42,15 @@ const C = {
   gold: "#C5962B",
 };
 
-export type BottomTab = "inspector" | "spotlight" | "chronicle" | "rules";
-
 export interface FishbowlLayoutProps {
-  /** The panel shown first, and told when it changes: the page may keep it in its address. */
-  initialPanel?: BottomTab;
-  onPanelChange?: (tab: BottomTab) => void;
   /** The feed's filter as the page knows it (`all`, or one of the four), and told of a change. */
   initialFilter?: FeedFilter;
   onFilterChange?: (filter: FeedFilter | null) => void;
 }
 
-export default function FishbowlLayout({ initialPanel = "spotlight", onPanelChange, initialFilter = "all", onFilterChange }: FishbowlLayoutProps) {
-  const { selectedAgentId, selectedTile, feedEvents, currentTick, replayInfo, playing } = useSimulation();
-  const [bottomTab, setBottomTabState] = useState<BottomTab>(initialPanel);
-  const setBottomTab = (tab: BottomTab) => {
-    setBottomTabState(tab);
-    onPanelChange?.(tab);
-  };
+export default function FishbowlLayout({ initialFilter = "all", onFilterChange }: FishbowlLayoutProps) {
+  // The panel under the feed is the context's, so that a toolbar outside this layout can select it too
+  const { selectedAgentId, selectedTile, feedEvents, currentTick, replayInfo, playing, panel: bottomTab, selectPanel: setBottomTab } = useSimulation();
   const [mobilePanel, setMobilePanel] = useState(false);
 
   // ----- Milestone celebration overlay ------------------------------------
@@ -123,7 +114,7 @@ export default function FishbowlLayout({ initialPanel = "spotlight", onPanelChan
 
   const effectiveTab = bottomTab;
 
-  const tabs: { key: BottomTab; label: string }[] = [
+  const tabs: { key: BottomPanel; label: string }[] = [
     { key: "inspector", label: "Inspector" },
     { key: "spotlight", label: "Spotlight" },
     { key: "chronicle", label: "Chronicle" },

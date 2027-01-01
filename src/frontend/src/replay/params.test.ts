@@ -175,6 +175,15 @@ test("a link is built that restores the view", () => {
   );
 });
 
+test("an embed's own address keeps saying it is one as the view changes; a link never does", () => {
+  const view = { ...DEFAULT_VIEW, replay: "/m.json", tick: 2, agent: 4, embed: true };
+  assert.equal(buildViewUrl("https://x/r/", view), "https://x/r/?replay=%2Fm.json&tick=2&agent=4");
+  assert.equal(buildViewUrl("https://x/r/", view, { keepEmbed: true }), "https://x/r/?replay=%2Fm.json&tick=2&agent=4&embed=true");
+  assert.equal(buildViewUrl("https://x/r/", { ...view, autoplay: true }, { keepEmbed: true }), "https://x/r/?replay=%2Fm.json&tick=2&agent=4&embed=true&autoplay=true");
+  // A page that is not an embed does not gain the flag
+  assert.equal(buildViewUrl("https://x/r/", { ...view, embed: false }, { keepEmbed: true }), "https://x/r/?replay=%2Fm.json&tick=2&agent=4");
+});
+
 test("a link is built back to what it was read from", () => {
   const view = { ...DEFAULT_VIEW, replay: "/data/pilot-001/manifest.json", tick: 26, agent: 4, panel: "inspector" as const, filter: "conversation" as const, autoplay: true, speed: 2 };
   const url = buildViewUrl("https://labs.lantzy.net/replay/", view);
@@ -222,6 +231,7 @@ test("the iframe snippet names the replay and the view, and loads lazily", () =>
       '  width="100%"',
       '  height="650"',
       '  loading="lazy"',
+      '  allow="clipboard-write"',
       "  allowfullscreen>",
       "</iframe>",
     ].join("\n"),

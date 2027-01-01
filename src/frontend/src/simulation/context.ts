@@ -24,6 +24,8 @@ import type {
 import type { ConnectionStatus } from "../api/websocket";
 import type { ReplayInfo, ReplayLoadError } from "../replay/manifest";
 
+export type BottomPanel = "inspector" | "spotlight" | "chronicle" | "rules";
+
 // ---------------------------------------------------------------------------
 // Feed event (enriched BusEvent used by LiveFeed)
 // ---------------------------------------------------------------------------
@@ -31,6 +33,15 @@ import type { ReplayInfo, ReplayLoadError } from "../replay/manifest";
 export interface FeedEvent extends BusEventSchema {
   /** Unique id for React keys. */
   feedId: string;
+}
+
+/**
+ * An event as the feed and the panels read it. Its `data` is a record: empty
+ * where the record holds none, so that a malformed event is drawn as the
+ * record allows instead of taking the viewer down. Nothing else is touched.
+ */
+export function feedEventOf(event: BusEventSchema, feedId: string): FeedEvent {
+  return { ...event, data: event.data && typeof event.data === "object" ? event.data : {}, feedId };
 }
 
 // ---------------------------------------------------------------------------
@@ -47,6 +58,8 @@ export interface SimulationContextValue {
   selectTile: (pos: Position | null) => void;
   isLive: boolean;
   currentTick: number;
+  /** The first tick the run holds, and the last; a seek outside them is brought to its nearest end. */
+  firstTick: number;
   latestTick: number;
   seekToTick: (tick: number) => void;
   goLive: () => void;
@@ -75,6 +88,9 @@ export interface SimulationContextValue {
   loadInteractions: (id: number, partnerId?: number) => Promise<InteractionListResponse | null>;
   /** What the package says of the run, for the about panel; undefined live. */
   replayInfo?: ReplayInfo;
+  /** The panel shown under the feed, and the way to change it: the page, a toolbar and the tabs share it. */
+  panel: BottomPanel;
+  selectPanel: (panel: BottomPanel) => void;
   /** What could not be read of the replay, in words, while it stands; null when all is well. */
   problem?: ReplayLoadError | null;
 }

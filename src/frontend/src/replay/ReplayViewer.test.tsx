@@ -6,11 +6,13 @@
  * and that the panel and the filter asked for are the first shown.
  */
 
-import { type ReactElement } from "react";
+import { type ReactElement, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ReplayViewer, type ReplayViewerProps } from "./ReplayViewer";
 import { open, package_v1, served } from "./fixtures";
-import { renderForTest, stubObservers } from "./renderForTest";
+import { flush, renderForTest, stubObservers } from "./renderForTest";
+import { ViewBoundary } from "./Boundary";
+import { useSimulation } from "../simulation/context";
 
 stubObservers();
 
@@ -110,10 +112,19 @@ test("the inspector keeps no record of another tick when the agent's file cannot
   const files = package_v1();
   delete files["agents/0/chunk_000000_000002.json"];
   const source = await open(files);
-  const rendered = await mount(<ReplayViewer source={source} initial={{ tick: 0, agent: 0 }} initialPanel="inspector" />);
+  const rendered = await mount(<ReplayViewer source={source} initial={{ tick: 0, agent: 0, panel: "inspector" }} />);
   await rendered.wait(() => rendered.text().includes("could not be read"), "the failure said");
   expect(rendered.text()).toContain("Agent 0's record could not be read");
   expect(rendered.text()).not.toContain("Age:");
+});
+
+test("an event without its data is drawn in the feed as the record allows, not thrown on", async () => {
+  const files = package_v1();
+  files["events/tick_000002.json"] = [{ type: "message_sent", tick: 2, agent_id: 0 }, { type: "reasoning_step", tick: 2, agent_id: 1 }];
+  const rendered = await mount(<ReplayViewer source={await open(files)} initial={{ tick: 2 }} />);
+  await rendered.wait(() => rendered.text().includes("Agent 0 → all:"), "the message without its data, to all as the record leaves it");
+  expect(rendered.text()).toContain("Agent 1: thinking...");
+  expect(rendered.container.querySelector('[data-testid="fishbowl-failed"]')).toBeNull();
 });
 
 test("recorded text with markup in it is shown as text, never as markup", async () => {
@@ -159,9 +170,12 @@ test("in a replay a milestone is celebrated as its tick arrives in play, not whe
   await playing.press(playing.container.querySelector('[aria-label="Timeline"]') as Element, "Home");
   await playing.flush();
   expect(overlay(playing.container)).toBeNull();
-  // Playing from a later tick: an earlier tick's milestone in the gathered feed is not celebrated
-  const later = await mount(<ReplayViewer source={await open(package_v1())} initial={{ tick: 2, autoplay: true, speed: 0.25 }} />);
-  await later.wait(() => tickShown(later.container) === "2", "tick 2 shown");
+  // Playing from tick 1: the milestone of tick 0, gathered into the feed, is not celebrated, at rest or as the play goes on
+  const later = await mount(<ReplayViewer source={await open(package_v1())} initial={{ tick: 1, autoplay: true, speed: 16 }} />);
+  await later.wait(() => tickShown(later.container) === "1", "tick 1 shown");
+  await later.flush();
+  expect(overlay(later.container)).toBeNull();
+  await later.wait(() => tickShown(later.container) === "2", "played on to tick 2");
   await later.flush();
   expect(overlay(later.container)).toBeNull();
 });
@@ -230,4 +244,82 @@ test("two viewers on one page, each over its own source, show their own tick", a
   await rendered.wait(() => tickShown(rendered.container, '[data-testid="a"]') === "0" && tickShown(rendered.container, '[data-testid="b"]') === "2", "both at their ticks");
   expect(tickShown(rendered.container, '[data-testid="a"]')).toBe("0");
   expect(tickShown(rendered.container, '[data-testid="b"]')).toBe("2");
+});
+
+test("a tick the fishbowl cannot draw is said, and another tick is another try", async () => {
+  function Thrower(): never {
+    throw new Error("a world file unlike any the viewer draws");
+  }
+  function Host() {
+    const [tick, setTick] = useState(1);
+    return (
+      <>
+        <ViewBoundary resetKey={tick} what="a part" fallback={() => <span data-testid="failed">said</span>}>
+          {tick === 1 ? <Thrower /> : <span data-testid="drawn">drawn</span>}
+        </ViewBoundary>
+        <button onClick={() => setTick(2)}>next tick</button>
+      </>
+    );
+  }
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    const rendered = await renderForTest(<Host />);
+    await rendered.wait(() => rendered.container.querySelector('[data-testid="failed"]') !== null, "the words");
+    expect(rendered.text()).toContain("said");
+    expect(error.mock.calls.some((call) => String(call[0]).startsWith("a part could not be drawn:"))).toBe(true);
+    // Another tick: drawn again
+    await rendered.click([...rendered.container.querySelectorAll("button")].find((b) => b.textContent === "next tick") as Element);
+    await rendered.wait(() => rendered.container.querySelector('[data-testid="drawn"]') !== null, "drawn for the next tick");
+    expect(rendered.container.querySelector('[data-testid="failed"]')).toBeNull();
+    await rendered.unmount();
+  } finally {
+    error.mockRestore();
+  }
+});
+
+test("a package whose preparation is still awaiting a file when the address changes does not land over the newer one", async () => {
+  const a = package_v1();
+  const b = package_v1();
+  (b["manifest.json"] as { experiment: { title: unknown } }).experiment.title = { value: "Package B", source: "supplied by the operator" };
+  const serveA = served(a, "https://example.com/a/");
+  const serveB = served(b, "https://example.com/b/");
+  const fetch = async (input: string | URL, init?: RequestInit) =>
+    String(input).includes("/a/") ? serveA.fetch(input, init) : serveB.fetch(input, init);
+  vi.stubGlobal("fetch", fetch);
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  function Title() {
+    const { replayInfo } = useSimulation();
+    return <span data-testid="title">{replayInfo?.title}</span>;
+  }
+  function Host() {
+    const [which, setWhich] = useState<"a" | "b">("a");
+    return (
+      <>
+        <ReplayViewer
+          replay={`https://example.com/${which}/manifest.json`}
+          prepare={async (source) => {
+            if (source.manifestUrl.includes("/a/")) await gate;
+            return { initial: { tick: 0 } };
+          }}
+          header={<Title />}
+        />
+        <button onClick={() => setWhich("b")}>switch</button>
+      </>
+    );
+  }
+  const rendered = await renderForTest(<Host />);
+  try {
+    await rendered.click([...rendered.container.querySelectorAll("button")].find((b) => b.textContent === "switch") as Element);
+    await rendered.wait(() => rendered.text().includes("Package B"), "package B shown");
+    release();
+    await flush();
+    await flush();
+    expect(rendered.text()).toContain("Package B");
+    expect(rendered.text()).not.toContain("Pilot <b>one</b>");
+  } finally {
+    await rendered.unmount();
+  }
 });

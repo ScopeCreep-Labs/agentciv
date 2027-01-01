@@ -169,7 +169,7 @@ export function parseViewParams(search: string, known?: Known): ParsedView {
   return { view, reports };
 }
 
-function paramsOf(view: ViewState, embed: boolean): URLSearchParams {
+function paramsOf(view: ViewState, embed: "drop" | "snippet" | "keep"): URLSearchParams {
   const params = new URLSearchParams();
   if (view.replay) params.set("replay", view.replay);
   if (view.tick !== null) params.set("tick", String(view.tick));
@@ -177,12 +177,14 @@ function paramsOf(view: ViewState, embed: boolean): URLSearchParams {
   else if (view.agent !== null) params.set("agent", String(view.agent));
   if (view.panel !== DEFAULT_VIEW.panel) params.set("panel", view.panel);
   if (view.filter !== DEFAULT_VIEW.filter) params.set("filter", view.filter);
-  if (embed) {
-    // An embed says whether it plays, whatever the default
+  if (embed === "snippet") {
+    // An embed's snippet says whether it plays, whatever the default
     params.set("embed", "true");
     params.set("autoplay", String(view.autoplay));
-  } else if (view.autoplay) {
-    params.set("autoplay", "true");
+  } else {
+    // A page that is an embed keeps saying so in its own address; a link to it does not
+    if (embed === "keep" && view.embed) params.set("embed", "true");
+    if (view.autoplay) params.set("autoplay", "true");
   }
   if (view.speed !== DEFAULT_VIEW.speed) params.set("speed", String(view.speed));
   if (view.theme !== DEFAULT_VIEW.theme) params.set("theme", view.theme);
@@ -205,10 +207,14 @@ function page(pageUrl: string): URL {
   return url;
 }
 
-/** A link to a page that restores the view. It opens the full viewer: the embed flag is never carried. */
-export function buildViewUrl(pageUrl: string, view: ViewState): string {
+/**
+ * A link to a page that restores the view. It opens the full viewer: the embed
+ * flag is never carried; save with `keepEmbed`, for an embed's own address,
+ * which must keep saying what it is as the view changes.
+ */
+export function buildViewUrl(pageUrl: string, view: ViewState, options: { keepEmbed?: boolean } = {}): string {
   const url = page(pageUrl);
-  url.search = paramsOf(view, false).toString();
+  url.search = paramsOf(view, options.keepEmbed ? "keep" : "drop").toString();
   url.hash = "";
   return url.href;
 }
@@ -235,7 +241,7 @@ export function buildEmbedCode(viewerUrl: string, view: ViewState, options: Embe
   // A height that is not a size falls back to the one the page starts at
   const rounded = Math.round(options.height);
   const height = Number.isFinite(rounded) && rounded > 0 && rounded <= MOST_EMBED_HEIGHT ? rounded : DEFAULT_EMBED_HEIGHT;
-  url.search = paramsOf(view, true).toString();
+  url.search = paramsOf(view, "snippet").toString();
   url.hash = "";
   const tick = view.tick === null ? "" : String(view.tick);
   const where = view.structure
@@ -252,6 +258,8 @@ export function buildEmbedCode(viewerUrl: string, view: ViewState, options: Embe
     '  width="100%"',
     `  height="${height}"`,
     '  loading="lazy"',
+    // So that the embed can copy a link or a snippet of its own from inside the frame
+    '  allow="clipboard-write"',
     "  allowfullscreen>",
     "</iframe>",
   ].join("\n");

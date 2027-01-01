@@ -95,7 +95,8 @@ export interface FeedLine {
 }
 
 function formatEvent(ev: FeedEvent, whole = false): FeedLine {
-  const d = ev.data;
+  // An event without its data is a record the viewer names by drawing the rest
+  const d = (ev.data ?? {}) as Record<string, unknown>;
   const agentPrefix = ev.agent_id != null ? `Agent ${ev.agent_id}` : "";
 
   switch (ev.type) {

@@ -138,14 +138,15 @@ function terrainBaseRgb(terrain: string): [number, number, number] {
 }
 
 /** Compute a tile colour that blends terrain + resource presence. */
-function tileColor(tile: TileSchema): [number, number, number] {
-  const base = terrainBaseRgb(tile.terrain);
+function tileColor(tile: TileSchema | undefined): [number, number, number] {
+  // A tile the world file does not hold is plain ground
+  const base = terrainBaseRgb(tile?.terrain ?? "plain");
   let r = base[0],
     g = base[1],
     b = base[2];
 
   // Shift toward resource colours proportional to amount/max
-  for (const res of Object.values(tile.resources)) {
+  for (const res of Object.values(tile?.resources ?? {})) {
     const ratio = res.max_amount > 0 ? res.amount / res.max_amount : 0;
     const strength = ratio * 0.35; // max 35% shift
     let target: [number, number, number];
@@ -175,15 +176,18 @@ function blendedTileColor(
   gw: number,
   gh: number,
 ): [number, number, number] {
-  // The grid arrives as one array per column: tiles[x][y] is the tile at (x, y)
-  const center = tileColor(tiles[x][y]);
+  // The grid arrives as one array per column: tiles[x][y] is the tile at (x, y).
+  // A world file may hold fewer tiles than it says (a run that was cut short):
+  // a tile that is not there is drawn as plain ground, and the rest of the map with it
+  const at = (column: number, row: number): TileSchema | undefined => tiles[column]?.[row];
+  const center = tileColor(at(x, y));
   const neighbors: [number, number, number][] = [center];
 
   // Cardinal neighbors
-  if (x > 0) neighbors.push(tileColor(tiles[x - 1][y]));
-  if (x < gw - 1) neighbors.push(tileColor(tiles[x + 1][y]));
-  if (y > 0) neighbors.push(tileColor(tiles[x][y - 1]));
-  if (y < gh - 1) neighbors.push(tileColor(tiles[x][y + 1]));
+  if (x > 0 && at(x - 1, y)) neighbors.push(tileColor(at(x - 1, y)!));
+  if (x < gw - 1 && at(x + 1, y)) neighbors.push(tileColor(at(x + 1, y)!));
+  if (y > 0 && at(x, y - 1)) neighbors.push(tileColor(at(x, y - 1)!));
+  if (y < gh - 1 && at(x, y + 1)) neighbors.push(tileColor(at(x, y + 1)!));
 
   // Weight center 2x vs each neighbor 1x
   const totalWeight = 2 + (neighbors.length - 1);
@@ -1165,7 +1169,9 @@ export default function WorldCanvas() {
 
   // Welcome hint — auto-dismiss after 8s or on any interaction
   const [hintDismissed, setHintDismissed] = useState(false);
-  const showHint = !hintDismissed && worldState && worldState.agents.length > 0;
+  // An embed shows no first-visit hint, wide or not
+  const showHint =
+    !hintDismissed && worldState && worldState.agents.length > 0 && document.documentElement.dataset.embed !== "true";
   useEffect(() => {
     if (hintDismissed) return;
     const timer = setTimeout(() => setHintDismissed(true), 8000);
@@ -1302,7 +1308,7 @@ export default function WorldCanvas() {
       {/* First-time welcome hint (top-center) */}
       {showHint && (
         <div
-          className="pointer-events-auto absolute top-3 left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-lg px-4 py-2 shadow-md"
+          className="pointer-events-auto absolute top-3 left-1/2 hidden -translate-x-1/2 items-center gap-3 rounded-lg px-4 py-2 shadow-md sm:flex"
           style={{
             background: "rgba(255, 250, 240, 0.95)",
             border: `1px solid ${C.border}`,

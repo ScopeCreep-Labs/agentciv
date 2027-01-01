@@ -11,14 +11,16 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AgentDetailResponse,
+  BusEventSchema,
   CollectiveRuleSchema,
   InteractionListResponse,
   Position,
   RuleListResponse,
   WorldStateResponse,
 } from "../types";
-import { type FeedEvent, SimulationContext, type SimulationContextValue } from "../simulation/context";
+import { type FeedEvent, SimulationContext, type SimulationContextValue, feedEventOf } from "../simulation/context";
 import { type FeedFilter, type Panel, SPEED_RANGE } from "../replay/params";
+import type { BottomPanel } from "../simulation/context";
 import { type RawChronicleEntry, type RawWorld, ReplayLoadError } from "../replay/manifest";
 import type { ReplaySource } from "../replay/source";
 import { agentDetail, chronicleOf, snapshotToWorldState } from "../replay/convert";
@@ -28,6 +30,7 @@ export interface ReplayInitial {
   tick?: number;
   agent?: number | null;
   structure?: Position | null;
+  panel?: Panel;
   autoplay?: boolean;
   /** Ticks a second, within SPEED_RANGE. */
   speed?: number;
@@ -40,6 +43,7 @@ export interface ReplayView {
   structure: Position | null;
   panel?: Panel;
   filter?: FeedFilter;
+  speed?: number;
 }
 
 export interface ReplayProviderProps {
@@ -71,6 +75,7 @@ export function ReplayProvider({ source, initial = {}, onViewChange, children }:
   const [shown, setShown] = useState(0);
   const [selectedAgentId, setSelectedAgentId] = useState<number | null>(initial.agent ?? null);
   const [selectedTile, setSelectedTile] = useState<Position | null>(initial.structure ?? null);
+  const [panel, setPanel] = useState<BottomPanel>((initial.panel ?? "spotlight") as BottomPanel);
   const selectionRef = useRef<{ agent: number | null; structure: Position | null }>({
     agent: initial.agent ?? null,
     structure: initial.structure ?? null,
@@ -98,11 +103,12 @@ export function ReplayProvider({ source, initial = {}, onViewChange, children }:
 
   const currentTick = worldState?.tick ?? startTick;
 
-  const report = useCallback(() => {
+  const report = useCallback((extra: { panel?: Panel; speed?: number } = {}) => {
     onViewChangeRef.current?.({
       tick: currentTickRef.current,
       agent: selectionRef.current.agent,
       structure: selectionRef.current.structure,
+      ...extra,
     });
   }, []);
 
@@ -156,7 +162,7 @@ export function ReplayProvider({ source, initial = {}, onViewChange, children }:
       // An event's id says which tick and which place in it: the same event has
       // the same id however often a seek rebuilds the feed, so what has been
       // seen can be told from what is new
-      return events.map((e, i) => ({ ...e, feedId: `rf-${tick}-${i}` }) as FeedEvent);
+      return events.map((e, i) => feedEventOf(e as unknown as BusEventSchema, `rf-${tick}-${i}`));
     },
     [source],
   );
@@ -273,7 +279,21 @@ export function ReplayProvider({ source, initial = {}, onViewChange, children }:
   }, [seekToTick, max]);
 
   const togglePlayPause = useCallback(() => setPlaying((p) => !p), []);
-  const setSpeed = useCallback((value: number) => setSpeedState(clampSpeed(value)), []);
+  const selectPanel = useCallback(
+    (next: BottomPanel) => {
+      setPanel(next);
+      report({ panel: next as Panel });
+    },
+    [report],
+  );
+  const setSpeed = useCallback(
+    (value: number) => {
+      const speed = clampSpeed(value);
+      setSpeedState(speed);
+      report({ speed });
+    },
+    [report],
+  );
 
   // ----- what the inspector reads from the package ------------------------------
   // The inspector's reads. Null is an absence (the agent is not alive at the
@@ -336,6 +356,7 @@ export function ReplayProvider({ source, initial = {}, onViewChange, children }:
     selectTile,
     isLive: false, // replay is never "live"
     currentTick,
+    firstTick: min,
     latestTick: max,
     seekToTick,
     goLive,
@@ -352,6 +373,8 @@ export function ReplayProvider({ source, initial = {}, onViewChange, children }:
     narratives,
     loadAgentDetail,
     loadInteractions,
+    panel,
+    selectPanel,
     replayInfo: source.info,
     // The latest failure to read is said first; one that failed at open stays behind it
     problem: readProblem ?? chronicleProblem,

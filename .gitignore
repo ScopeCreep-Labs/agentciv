@@ -17,8 +17,10 @@ data/*
 !data/exports/
 !data/interviews/
 
-# Viewer: its source is kept. node_modules/ and dist/ above leave out the rest
+# Viewer: its source is kept. node_modules/ and dist/ above leave out the rest;
+# dist-replay/ is the standalone viewer's build, made by `npm run build:replay`
 *.tsbuildinfo
+dist-replay/
 
 # Node
 node_modules/

@@ -69,7 +69,7 @@ export function package_v1(): Record<string, string | object> {
       grid_height: 4,
       tiles: grid({
         "1,1": [structure("shelter", 0, 1)],
-        "2,2": [structure("marker", 1, 2)],
+        "2,1": [structure("marker", 1, 2)],
       }),
       agents: { "0": agent(0, 2), "1": agent(1, 2) },
       collective_rules: [rule(true, [0, 1], 1)],
@@ -84,6 +84,7 @@ export function package_v1(): Record<string, string | object> {
     "events/tick_000002.json": [{ type: "message_sent", tick: 2, timestamp: 3, agent_id: 0, data: { receiver_id: 1, content: "Hello" } }],
     "conversations/agent-0.json": [
       { sender_id: 0, receiver_id: 1, content: "Hello", tick: 2 },
+      { sender_id: 0, receiver_id: 7, content: "To seven", tick: 2 },
       { sender_id: 0, receiver_id: 1, content: "Said at no tick" },
     ],
     "chronicle.json": [
@@ -210,6 +211,20 @@ export function package_legacy(): Record<string, string | object> {
 
 export type Files = Record<string, string | object>;
 
+/** A file as a package serves it: text as it is, anything else as JSON. */
+export const bodyOf = (body: string | object): string => (typeof body === "string" ? body : JSON.stringify(body));
+
+// The browser's digest as this module loads, kept: a test may take the global away to see what the viewer does without it
+const digest: SubtleCrypto["digest"] = (globalThis.crypto as { subtle: SubtleCrypto }).subtle.digest.bind((globalThis.crypto as { subtle: SubtleCrypto }).subtle);
+const digestOf = (bytes: Uint8Array): Promise<ArrayBuffer> => digest("SHA-256", bytes);
+
+/**
+ * Serve a package in memory. Its manifest, each time it is asked for, carries
+ * an index of the files as they are at that moment (path, bytes and SHA-256,
+ * as the export writes them), so that a package the viewer checks against its
+ * index holds together; a file changed after that is unlike its index, as it
+ * would be on a server.
+ */
 export function served(files: Files, base = "https://example.com/data/pilot-001/", slow: Record<string, number> = {}): {
   fetch: Fetch;
   asked: string[];
@@ -219,6 +234,20 @@ export function served(files: Files, base = "https://example.com/data/pilot-001/
   const asked: string[] = [];
   let inFlight = 0;
   let peak = 0;
+  const indexed = async (): Promise<{ path: string; bytes: number; sha256: string; written_at?: string; written_from?: string }[]> => {
+    const manifest = files["manifest.json"] as { files?: { index?: { value?: { path: string; written_at?: string; written_from?: string }[] } } } | undefined;
+    const before = new Map((manifest?.files?.index?.value ?? []).map((entry) => [entry.path, entry]));
+    const names = Object.keys(files).filter((path) => path !== "manifest.json" && path !== "checksums.json");
+    return Promise.all(
+      names.map(async (path) => {
+        const data = new TextEncoder().encode(bodyOf(files[path]));
+        const digest = await digestOf(data);
+        const sha256 = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+        const { written_at, written_from } = before.get(path) ?? {};
+        return { path, bytes: data.byteLength, sha256, ...(written_at ? { written_at } : {}), ...(written_from ? { written_from } : {}) };
+      }),
+    );
+  };
   const fetch: Fetch = async (input) => {
     const url = new URL(String(input));
     asked.push(url.pathname.slice(new URL(base).pathname.length));
@@ -231,7 +260,12 @@ export function served(files: Files, base = "https://example.com/data/pilot-001/
     if (body === undefined) {
       return new Response("no such file", { status: 404, headers: { "content-type": "text/plain" } });
     }
-    return new Response(typeof body === "string" ? body : JSON.stringify(body), {
+    const manifest = body as { files?: { index?: unknown } } | string;
+    const text =
+      name === "manifest.json" && typeof manifest === "object" && manifest.files?.index
+        ? JSON.stringify({ ...manifest, files: { ...manifest.files, index: { value: await indexed(), source: "written by this export" } } })
+        : bodyOf(body);
+    return new Response(text, {
       status: 200,
       headers: { "content-type": "application/json" },
     });

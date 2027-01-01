@@ -173,7 +173,11 @@ export interface CheckedManifest {
 /** What the about panel and the headers show of the run, as the manifest has it. */
 export interface ReplayInfo {
   formatVersion: number;
+  /** The run's title as a word to show, with the viewer's own stand-in where none is recorded. */
   title: string;
+  /** The title and the identifier as the package holds them, with where each comes from or why it is not recorded. */
+  titleField: Field<string>;
+  idField: Field<string>;
   id: string | null;
   started: Field<string> | null;
   completed: Field<string> | null;
@@ -381,6 +385,8 @@ export function infoOf(manifest: ReplayManifest): ReplayInfo {
   return {
     formatVersion: 1,
     title: fieldValue<string>(experiment.title) ?? "Untitled replay",
+    titleField: experiment.title ?? { value: null, reason: "the export recorded no title" },
+    idField: experiment.id ?? { value: null, reason: "the export recorded no identifier" },
     id: fieldValue<string>(experiment.id) ?? null,
     started: time.started ?? null,
     completed: time.completed ?? null,
@@ -410,6 +416,11 @@ export function legacyInfo(metadata: LegacyMetadata): ReplayInfo {
   return {
     formatVersion: 0,
     title: metadata.name || "Untitled replay",
+    titleField:
+      typeof metadata.name === "string" && metadata.name
+        ? { value: metadata.name, source: "recorded: metadata.json's name" }
+        : { value: null, reason: "the older layout's metadata names no run" },
+    idField: { value: null, reason: "the older layout records no identifier" },
     id: null,
     started: null,
     completed: null,

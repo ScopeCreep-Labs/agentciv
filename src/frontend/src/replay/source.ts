@@ -66,6 +66,13 @@ export interface ReplaySource {
    * have been read or have failed.
    */
   readonly ready: Promise<void>;
+  /**
+   * How a file is checked against the package's index as it loads: by its
+   * SHA-256 and its byte count where the browser offers a digest (`digest`);
+   * by its byte count alone where it does not (`bytes`); not at all for a
+   * package with no index (`unchecked`).
+   */
+  readonly integrity: "digest" | "bytes" | "unchecked";
 }
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -118,8 +125,19 @@ function notAList(path: string, what: string): ReplayLoadError {
   return new ReplayLoadError("unreadable", path, `it is not a list of ${what}`);
 }
 
+/** The browser's digests, where it offers them (a secure context); read once. */
+const subtle: SubtleCrypto | null = typeof globalThis.crypto?.subtle === "object" ? globalThis.crypto.subtle : null;
+
+async function sha256(bytes: ArrayBuffer): Promise<string> {
+  const digest = await subtle!.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** What the index says of a file, by its path; null where the package has no index. */
+export type IndexLookup = (path: string) => IndexEntry | null | undefined;
+
 /** Fetch a package's files and keep each once. One loader belongs to one source. */
-function loader(fetch: Fetch, packageUrl: URL) {
+function loader(fetch: Fetch, packageUrl: URL, indexed?: IndexLookup) {
   const cache = new Map<string, Promise<unknown>>();
   const json = (path: string, init?: RequestInit): Promise<unknown> => {
     const inFlight = cache.get(path);
@@ -143,14 +161,29 @@ function loader(fetch: Fetch, packageUrl: URL) {
         // A development server answers a missing file with its page
         throw new ReplayLoadError("not-found", path, "the server did not answer with JSON");
       }
-      let text: string;
+      let bytes: ArrayBuffer;
       try {
-        text = await response.text();
+        bytes = await response.arrayBuffer();
       } catch {
         throw new ReplayLoadError("network", path, "its body could not be read");
       }
+      // Checked against the index, where it lists this file: a package that
+      // has been changed since it was indexed says so rather than showing
+      // a file under another's name
+      const entry = indexed?.(path);
+      if (entry) {
+        if (Number.isFinite(entry.bytes) && entry.bytes !== bytes.byteLength) {
+          throw new ReplayLoadError("unreadable", path, `it is unlike its index: ${bytes.byteLength} bytes where the index says ${entry.bytes}`);
+        }
+        if (typeof entry.sha256 === "string" && subtle) {
+          const digest = await sha256(bytes);
+          if (digest !== entry.sha256.toLowerCase()) {
+            throw new ReplayLoadError("unreadable", path, "it is unlike its index: its SHA-256 is not the one the index holds");
+          }
+        }
+      }
       try {
-        return JSON.parse(text);
+        return JSON.parse(new TextDecoder().decode(bytes));
       } catch {
         throw new ReplayLoadError("unreadable", path, "it is not JSON");
       }
@@ -171,8 +204,12 @@ async function list(load: { json(path: string): Promise<unknown> }, path: string
 }
 
 function format1(checked: CheckedManifest, manifest: ReplayManifest, manifestUrl: URL, fetch: Fetch): ReplaySource {
-  const load = loader(fetch, manifestUrl);
   const { ticks, world: worldFiles, index } = checked;
+  const load = loader(
+    fetch,
+    manifestUrl,
+    index ? (path) => index.find((entry: IndexEntry) => entry.path === path) : () => null,
+  );
   const listed = index ? new Set(index.map((entry: IndexEntry) => entry.path)) : null;
   const within = (tick: number): boolean => tick >= ticks.min && tick <= ticks.max;
 
@@ -260,6 +297,7 @@ function format1(checked: CheckedManifest, manifest: ReplayManifest, manifestUrl
       void events(tick).catch(() => undefined);
     },
     ready: Promise.resolve(),
+    integrity: index && subtle ? "digest" : index ? "bytes" : "unchecked",
   };
 }
 
@@ -443,6 +481,7 @@ async function legacy(metadata: LegacyMetadata, manifestUrl: URL, fetch: Fetch):
       void events(tick).catch(() => undefined);
     },
     ready,
+    integrity: "unchecked",
   };
 }
 

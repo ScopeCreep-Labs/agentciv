@@ -37,13 +37,15 @@ function Probe({ load }: { load?: number }) {
       () => setDetail("failed"),
     );
   }, [c, load]);
+  // Read again when the tick changes or the source changes, not at every render of the provider
+  const { currentTick: shownTick, loadInteractions } = c;
   useEffect(() => {
     setMessages(null);
-    void c.loadInteractions(0).then(
+    void loadInteractions(0).then(
       (all) => setMessages((all?.messages ?? []).map((m) => `${m.tick}:${m.content}`)),
       () => setMessages(["failed"]),
     );
-  }, [c]);
+  }, [shownTick, loadInteractions]);
   return (
     <>
       <pre data-testid="probe">
@@ -104,7 +106,8 @@ async function mount(source: ReplaySource, initial: ReplayInitial, load?: number
   return { rendered, read: reader(rendered) };
 }
 
-const tickIs = (read: Read, tick: number) => () => read().tick === tick;
+// Shown, not merely the tick the view falls back to before its first world lands
+const tickIs = (read: Read, tick: number) => () => read().agents !== null && read().tick === tick;
 
 test("the tick shown first is the one asked for, with its own agents, structures, rules and chronicle, and nothing of another tick", async () => {
   const { fetch, asked } = served(package_v1());
@@ -274,9 +277,9 @@ test("the inspector's messages are those said up to the tick shown, with the par
   expect(read().messages).toEqual([]);
   await rendered.click(button(rendered, "to 2"));
   await rendered.wait(() => read().tick === 2 && read().messages !== null, "the messages at tick 2");
-  expect(read().messages).toEqual(["2:Hello"]);
+  expect(read().messages).toEqual(["2:Hello", "2:To seven"]);
   await rendered.click(button(rendered, "with 1"));
-  await rendered.wait(() => messagesOf(read)?.length === 1 && messagesOf(read)?.[0] === "2:Hello", "with agent 1");
+  await rendered.wait(() => messagesOf(read)?.length === 1 && messagesOf(read)?.[0] === "2:Hello", "with agent 1, alone");
   await rendered.click(button(rendered, "with 2"));
   await rendered.wait(() => Array.isArray(messagesOf(read)) && messagesOf(read)?.length === 0, "with agent 2, who was told nothing");
 });
@@ -340,7 +343,7 @@ test("a seek that cannot be read while playing stops the play; a seek to the tic
   await advance(1000);
   await rendered.wait(tickIs(read, 1), "tick 1 after a whole interval");
   await rendered.click(button(rendered, "to 2"));
-  await rendered.wait(() => read().playing === false, "the failed seek stops it again");
+  await rendered.wait(() => read().playing === false && read().problem !== null, "the failed seek stops it again");
   await advance(2000);
   expect(read().tick).toBe(1);
 });
@@ -417,7 +420,7 @@ test("a seek made while the play is still gathering a tick's events does not mix
   );
   mounted.push(rendered);
   const read = reader(rendered);
-  await rendered.wait(() => read().tick === 1, "tick 1 shown");
+  await rendered.wait(() => read().agents !== null && read().tick === 1, "tick 1 shown");
   await advance(1000);
   await rendered.wait(tickIs(read, 2), "tick 2 shown, its events still gathering");
   await rendered.click(button(rendered, "to 0"));

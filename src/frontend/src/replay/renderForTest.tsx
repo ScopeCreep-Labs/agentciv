@@ -17,6 +17,8 @@ export interface Rendered {
   click: (element: Element) => Promise<void>;
   /** A key pressed on an element, as the keyboard would reach it. */
   press: (element: Element, key: string) => Promise<void>;
+  /** A choice made in a select, by its label. */
+  select: (label: string, value: string) => Promise<void>;
   flush: () => Promise<void>;
   unmount: () => Promise<void>;
 }
@@ -55,6 +57,14 @@ export async function renderForTest(element: ReactElement): Promise<Rendered> {
     click: async (target) => {
       await act(async () => {
         target.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      });
+    },
+    select: async (label, value) => {
+      const control = [...container.querySelectorAll("select")].find((s) => s.getAttribute("aria-label") === label);
+      if (!control) throw new Error(`No select named "${label}"`);
+      await act(async () => {
+        control.value = value;
+        control.dispatchEvent(new Event("change", { bubbles: true }));
       });
     },
     press: async (target, key) => {

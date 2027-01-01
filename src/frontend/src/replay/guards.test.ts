@@ -42,11 +42,13 @@ test("the replay path, the fishbowl's components and the context import neither 
   const guarded = [
     ...filesUnder("replay", ".ts"),
     ...filesUnder("replay", ".tsx"),
+    ...filesUnder("standalone", ".ts"),
+    ...filesUnder("standalone", ".tsx"),
     ...filesUnder("components/fishbowl", ".tsx"),
     join(SRC, "hooks/useReplayEngine.tsx"),
     join(SRC, "simulation/context.ts"),
   ];
-  assert.ok(guarded.length > 15, "the guard sees the files");
+  assert.ok(guarded.length > 20, "the guard sees the files");
   for (const path of guarded) {
     const source = read(path);
     assert.ok(!bringsIn(source), `${relative(path)} brings in the live client or the socket`);
@@ -86,7 +88,7 @@ test("the guard's eye: each way of bringing a module in is seen, and a type impo
 });
 
 test("no raw markup is rendered by the viewer or its components", () => {
-  const guarded = [...filesUnder("replay", ".tsx"), ...filesUnder("components/fishbowl", ".tsx")];
+  const guarded = [...filesUnder("replay", ".tsx"), ...filesUnder("standalone", ".tsx"), ...filesUnder("components/fishbowl", ".tsx")];
   assert.ok(guarded.length > 8, "the guard sees the files");
   for (const path of guarded) {
     const source = read(path);
@@ -98,7 +100,7 @@ test("no raw markup is rendered by the viewer or its components", () => {
 
 test("the site's replay package is addressed by name in its own page alone", () => {
   // The packages the tests hold in memory are addressed at that path too, and are not the viewer
-  const guarded = ["replay", "components/fishbowl", "simulation", "hooks"]
+  const guarded = ["replay", "standalone", "components/fishbowl", "simulation", "hooks"]
     .flatMap((dir) => [...filesUnder(dir, ".ts"), ...filesUnder(dir, ".tsx")])
     .concat(join(SRC, "pages/Fishbowl.tsx"))
     .filter((path) => !path.endsWith("replay/fixtures.ts"));

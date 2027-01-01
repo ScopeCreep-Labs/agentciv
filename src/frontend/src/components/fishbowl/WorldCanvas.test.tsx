@@ -354,3 +354,20 @@ test("a world that arrives before its canvas has a size is fitted when the canva
   expect(camera()).toEqual({ zoom: 3, offsetX: 56, offsetY: 56 });
   void frames;
 });
+
+test("in an embed the map shows no welcome hint, and a world file with fewer tiles than it says is drawn, not thrown", async () => {
+  document.documentElement.dataset.embed = "true";
+  try {
+    const { rendered, settle } = await mountMap({});
+    await settle();
+    expect([...rendered.container.querySelectorAll("button")].some((b) => b.textContent === "Got it")).toBe(false);
+  } finally {
+    delete document.documentElement.dataset.embed;
+  }
+  // A run cut short: the world says 4 by 4 and holds two columns of two
+  const short = { ...worldAt(0), tiles: tiles.slice(0, 2).map((column) => column.slice(0, 2)) };
+  const { rendered: cut, settle } = await mountMap({ worldState: short, prevWorldState: null });
+  await settle();
+  expect(cut.container.querySelector('[data-testid="fishbowl-failed"]')).toBeNull();
+  expect(cut.container.querySelector('[data-camera]')?.getAttribute("data-camera")).toContain('"zoom":3');
+});

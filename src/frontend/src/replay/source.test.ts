@@ -5,7 +5,7 @@
  */
 
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { type Fetch, type ReplaySource, openReplaySource, resolveFile, resolveReplayUrl } from "./source";
 import { type ModelSet, ReplayLoadError, kindOfProblem } from "./manifest";
 import { type Files, open, package_legacy, package_v1, problem, served, PILOT } from "./fixtures";
@@ -46,7 +46,7 @@ test("a package is read from its manifest, and only what is asked for is fetched
   assert.equal((await pkg.chronicle()).length, 2);
   assert.equal((await pkg.chronicle()).length, 2);
   assert.equal(asked.filter((p) => p === "chronicle.json").length, 1, "fetched once");
-  assert.deepEqual((await pkg.conversations(0)).map((m) => m.content), ["Hello", "Said at no tick"]);
+  assert.deepEqual((await pkg.conversations(0)).map((m) => m.content), ["Hello", "To seven", "Said at no tick"]);
   assert.deepEqual(await pkg.conversations(1), [], "an agent the manifest does not list spoke with nobody");
   assert.equal(asked.includes("conversations/agent-1.json"), false);
 });
@@ -122,9 +122,9 @@ test("the index tells a tick without events from a file that is missing", async 
   const listed = (files["manifest.json"] as { files: { index: { value: { path: string }[] } } }).files.index.value.map((e) => e.path);
   assert.deepEqual(listed.filter((p) => p.startsWith("events/")), ["events/tick_000000.json", "events/tick_000002.json"]);
 
-  // A file the index lists must be there
-  delete files["events/tick_000002.json"];
+  // A file the index lists must be there: gone after the manifest was read, it is named
   const missing = await open(files);
+  delete files["events/tick_000002.json"];
   const error = await problem(() => missing.events(2));
   assert.equal(kindOfProblem(error), "not-found");
   assert.match(error.message, /events\/tick_000002\.json/);
@@ -536,6 +536,7 @@ test("a server that fails on the manifest is not read as the older layout", asyn
 test("a file that is missing, or is not what it should hold, is named with its path", async () => {
   const files = package_v1();
   delete files["world/tick_000002.json"];
+  const events = files["events/tick_000000.json"];
   files["events/tick_000000.json"] = "{not json";
   const pkg = await open(files);
 
@@ -545,11 +546,52 @@ test("a file that is missing, or is not what it should hold, is named with its p
   const odd = await problem(() => pkg.events(0));
   assert.equal(kindOfProblem(odd), "unreadable");
   assert.match(odd.message, /events\/tick_000000\.json/);
-  // A failed load is not kept: a later ask tries again
-  files["world/tick_000002.json"] = { tick: 2, agents: {} };
-  files["events/tick_000000.json"] = [];
-  assert.equal((await pkg.world(2)).tick, 2);
-  assert.deepEqual(await pkg.events(0), []);
+  // A failed load is not kept: a later ask tries again, and reads the file as the index knows it
+  files["world/tick_000002.json"] = package_v1()["world/tick_000002.json"];
+  files["events/tick_000000.json"] = events;
+  const again = await open(files);
+  assert.equal((await again.world(2)).tick, 2);
+  assert.deepEqual((await again.events(0)).map((e: { type: string }) => e.type), ["reasoning_step", "watcher_milestone"]);
+});
+
+test("a file unlike its index is refused, by its byte count or its digest, and the source says how it checks", async () => {
+  // Read the manifest, then change a file behind it: the byte count tells
+  const held = package_v1();
+  const { fetch } = served(held);
+  const pkg = await openReplaySource(PILOT, { fetch });
+  assert.equal(pkg.integrity, "digest");
+  held["world/tick_000001.json"] = { ...(held["world/tick_000001.json"] as object), changed: true };
+  const longer = await problem(() => pkg.world(1));
+  assert.equal(kindOfProblem(longer), "unreadable");
+  assert.match(longer.message, /unlike its index: \d+ bytes where the index says \d+ \(world\/tick_000001\.json\)/);
+
+  // The same length, another content: only the digest tells
+  const same = package_v1();
+  const original = JSON.stringify(same["world/tick_000001.json"]);
+  same["world/tick_000001.json"] = original.replace("Share water", "share water");
+  const { fetch: serveSame } = served(same);
+  const behind = await openReplaySource(PILOT, { fetch: serveSame });
+  same["world/tick_000001.json"] = original;
+  const digest = await problem(() => behind.world(1));
+  assert.equal(kindOfProblem(digest), "unreadable");
+  assert.match(digest.message, /unlike its index: its SHA-256 is not the one the index holds \(world\/tick_000001\.json\)/);
+
+  // Where the browser offers no digest, the byte count alone is checked, and the source says so
+  const saved = globalThis.crypto;
+  Object.defineProperty(globalThis, "crypto", { value: {}, configurable: true, writable: true });
+  vi.resetModules();
+  try {
+    const { openReplaySource: openBare } = await import("./source");
+    const bare = await openBare(PILOT, { fetch: served(package_v1()).fetch });
+    assert.equal(bare.integrity, "bytes");
+    assert.equal((await bare.world(1)).tick, 1);
+  } finally {
+    Object.defineProperty(globalThis, "crypto", { value: saved, configurable: true, writable: true });
+    vi.resetModules();
+  }
+  // A package with no index, the older layout, is not checked at all, and says so
+  const legacy = await openReplaySource("https://example.com/replay_data/", { fetch: served(package_legacy(), "https://example.com/replay_data/").fetch });
+  assert.equal(legacy.integrity, "unchecked");
 });
 
 test("a world file unlike what the viewer reads is named unreadable", async () => {

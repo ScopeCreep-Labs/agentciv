@@ -1,0 +1,7 @@
+/* The standalone page is the whole document, so the viewer fills it, in an iframe as at a root. */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
