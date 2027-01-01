@@ -691,3 +691,22 @@ test("a prefetch fetches the tick's world and events once, and its failure is on
   assert.equal((await pkg.world(1)).tick, 1);
   assert.equal(asked.filter((p) => p === "world/tick_000001.json").length, 2);
 });
+
+test("a request carries no credential of its own: the browser's rules stand, so another origin gets none and the page's own may guard a package", async () => {
+  const inits: RequestInit[] = [];
+  const { fetch: fromMemory } = served(package_v1());
+  const recording: Fetch = async (input, init) => {
+    inits.push(init ?? {});
+    return fromMemory(input, init);
+  };
+
+  const pkg = await openReplaySource(PILOT, { fetch: recording });
+  await pkg.world(1);
+  await pkg.agent(0, 1);
+
+  assert.equal(inits.length, 3, "the manifest, a world file and an agent's file");
+  // Neither "include", which would send the page's cookies to another origin, nor "omit", which
+  // would shut out a host that keeps its package behind a password: the default, "same-origin"
+  for (const init of inits) assert.equal(init.credentials, undefined);
+  assert.equal(inits[0].cache, "no-cache");
+});

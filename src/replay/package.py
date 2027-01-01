@@ -82,6 +82,8 @@ class ExportOptions:
         repository: Path | None = None,
         now: datetime | None = None,
         accept: list[str] | None = None,
+        command: str = "scripts/export_replay.py",
+        seed: int | None = None,
     ) -> None:
         self.title = title
         self.experiment_id = experiment_id
@@ -92,6 +94,17 @@ class ExportOptions:
         self.agent_chunk_ticks = agent_chunk_ticks
         self.replace = replace
         self.repository = Path(repository) if repository is not None else None
+        # The script that ran the export, named in the manifest; another command
+        # that calls the export says so here
+        self.command = command.strip() if isinstance(command, str) else ""
+        if not self.command:
+            raise ValueError(
+                "command names the script that ran the export, as its path in the repository; not nothing"
+            )
+        # A seed only the operator can know, as for a run a script made; the engine records none
+        self.seed = seed
+        if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int) or seed < 0):
+            raise ValueError("seed is a whole number from zero up, or nothing")
         self.now = now
         self.accept = list(accept or [])
 
@@ -1298,7 +1311,11 @@ def export_package(run_dir: Path, output_dir: Path, options: ExportOptions | Non
                 "commit_window": commit_window,
             },
             "models": models,
-            "seed": _missing("the engine has no seed: the world is generated unseeded"),
+            "seed": (
+                _supplied(options.seed)
+                if options.seed is not None
+                else _missing("the engine has no seed: the world is generated unseeded")
+            ),
             "config": config_field,
             "config_keys_left_out": left_out_field,
             "interventions": interventions,
@@ -1339,7 +1356,7 @@ def export_package(run_dir: Path, output_dir: Path, options: ExportOptions | Non
             },
             "unavailable": [],
             "generated": {
-                "by": "src/replay/package.py, by way of scripts/export_replay.py",
+                "by": f"src/replay/package.py, by way of {options.command}",
                 "format_version": FORMAT_VERSION,
                 "at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "exporter_version": (

@@ -15,7 +15,6 @@ from src.engine.environment import create_new_agent, generate_world
 from src.engine.persistence import append_bus_events, append_messages, save_tick_snapshot
 from src.replay.errors import ExportError, SecretFound
 from src.replay.package import (
-    HEAVY_AGENT_KEYS,
     ExportOptions,
     export_legacy,
     export_package,
@@ -262,12 +261,14 @@ def test_a_tick_file_holds_the_world_and_each_agent_without_its_long_lists(tmp_p
     assert world["tiles"] == recorded["tiles"]
     assert world["collective_rules"] == recorded["collective_rules"]
     assert sorted(world["agents"]) == ["0", "1", "2", "3"]
+    # The long lists by name, not by the constant a break would empty with them: none in the world file
+    long_lists = {"memories", "visited_tiles", "known_resources", "met_agents", "recent_actions"}
     for who, agent in world["agents"].items():
-        assert not set(agent) & set(HEAVY_AGENT_KEYS), who
+        assert not set(agent) & long_lists, who
         assert agent["position"] == recorded["agents"][who]["position"]
         assert agent["goals"] == recorded["agents"][who]["goals"]
 
-    # The agent's whole record, as recorded, is one file per agent per range of ticks
+    # The agent's whole record, as recorded, is one file per agent per range of ticks, and holds every long list
     def as_recorded(tick: int, who: str) -> dict:
         return _snapshot(run, tick)["agents"][who]
 
@@ -275,6 +276,7 @@ def test_a_tick_file_holds_the_world_and_each_agent_without_its_long_lists(tmp_p
         "0": as_recorded(0, "0"),
         "1": as_recorded(1, "0"),
     }
+    assert long_lists <= set(as_recorded(0, "0"))
     assert json.loads((out / "agents" / "0" / "chunk_000002_000003.json").read_text()) == {
         "2": as_recorded(2, "0"),
         "3": as_recorded(3, "0"),
@@ -1177,6 +1179,8 @@ def test_the_command_keeps_the_run_safe_and_its_exit_codes_apart(tmp_path):
         ("x?&a=1&key=ABCDEFGHIJ", "key"),
         ("http://[fd00::10]:8080/x", "private address"),
         ("http://llm-router:8080/v1", "private address"),
+        # A key inside a JSON string inside a JSON string: its quotes are escaped, its value bare
+        ('{\\"api_key\\": 12345678901234}', "key"),
     ],
 )
 def test_leaks_found_by_the_second_review_are_caught(leak, kind):
@@ -1342,3 +1346,98 @@ def test_a_byte_order_mark_changes_nothing(tmp_path):
     log.write_bytes(b"\xef\xbb\xbf" + log.read_bytes())
     manifest = export_package(run, tmp_path / "package")
     assert manifest["runtime"]["running_seconds"]["value"] == 26510
+
+
+def test_the_export_names_the_command_that_ran_it(tmp_path):
+    run = _run_in(tmp_path)
+
+    manifest = export_package(run, tmp_path / "package")
+
+    assert (
+        manifest["generated"]["by"] == "src/replay/package.py, by way of scripts/export_replay.py"
+    )
+    other = export_package(
+        run, tmp_path / "other", ExportOptions(command="scripts/generate_test_replay.py")
+    )
+    assert (
+        other["generated"]["by"]
+        == "src/replay/package.py, by way of scripts/generate_test_replay.py"
+    )
+    with pytest.raises(ValueError) as unnamed:
+        export_package(run, tmp_path / "third", ExportOptions(command="  "))
+    assert "command" in str(unnamed.value)
+
+
+def test_the_commit_window_names_the_last_commit_before_the_run_and_the_first_after_it(tmp_path):
+    """A repository of the test's own, with commits before, during and after the run, each at a time it sets."""
+    from datetime import datetime, timedelta
+
+    run = _run_in(tmp_path)
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    git = ["git", "-C", str(repository), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run([*git, "init", "-q"], check=True)
+
+    def commit(when: datetime, name: str) -> str:
+        stamp = when.strftime("%Y-%m-%dT%H:%M:%S%z")
+        (repository / name).write_text(name, encoding="utf-8")
+        env = {**os.environ, "GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp}
+        subprocess.run([*git, "add", "-A"], check=True, env=env)
+        subprocess.run([*git, "commit", "-q", "-m", name], check=True, env=env)
+        return subprocess.run(
+            [*git, "rev-parse", "--short", "HEAD"], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def moment(field: dict) -> datetime:
+        return datetime.fromisoformat(field["value"])
+
+    # With nothing committed, there is no window to place the run in
+    empty = export_package(run, tmp_path / "empty", ExportOptions(repository=repository))
+    assert set(empty["source"]["commit_window"]) == {"value", "reason"}
+    assert empty["source"]["commit_window"]["value"] is None
+
+    started = moment(empty["time"]["started"])
+    completed = moment(empty["time"]["completed"])
+    day = timedelta(days=1)
+    before = commit(started - day, "before")
+    during = commit(started + (completed - started) / 2, "during")
+    after = commit(completed + day, "after")
+
+    manifest = export_package(run, tmp_path / "placed", ExportOptions(repository=repository))
+    assert manifest["source"]["commit_window"] == {
+        "value": {"before": before, "during": [during], "after": after},
+        "source": (
+            "derived: the history of the repository at export, by commit time: the last commit at or before "
+            "the run's start, those during it, and the first after its completion"
+        ),
+    }
+
+
+def test_a_seed_the_operator_supplies_is_recorded_as_supplied_and_as_missing_without_one(tmp_path):
+    run = _run_in(tmp_path)
+
+    plain = export_package(run, tmp_path / "plain")
+
+    assert plain["seed"] == {
+        "value": None,
+        "reason": "the engine has no seed: the world is generated unseeded",
+    }
+    assert "seed" in {item["field"] for item in plain["unavailable"]}
+
+    seeded = export_package(run, tmp_path / "seeded", ExportOptions(seed=20261227))
+
+    assert seeded["seed"] == {"value": 20261227, "source": "supplied by the operator"}
+    assert "seed" not in {item["field"] for item in seeded["unavailable"]}
+    # Nothing else of the manifest moved with it
+    (
+        plain.pop("seed"),
+        plain.pop("unavailable"),
+        seeded.pop("seed"),
+        seeded.pop("unavailable"),
+        plain.pop("generated"),
+        seeded.pop("generated"),
+    )
+    assert plain == seeded
+    with pytest.raises(ValueError) as refused:
+        ExportOptions(seed=-1)
+    assert "seed" in str(refused.value)

@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Three embeds of one synthetic civilisation, and how each is made</title>
+    <meta
+      name="description"
+      content="How a recorded AgentCiv civilisation is put into a page: three frames of one replay at three ticks, each made by the viewer's own snippet. The replay here is a synthetic sample."
+    />
+    <style>
+      :root {
+        color-scheme: light;
+        --paper: #fbf9f4;
+        --ink: #211f1b;
+        --muted: #5a554b;
+        --link: #1f4e79;
+        --rule: #8c8578;
+        --code: #f1ede3;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font: 1.0625rem/1.6 Georgia, "Iowan Old Style", "Times New Roman", serif;
+        }
+      main {
+        max-width: 42rem;
+        margin: 0 auto;
+        padding: 2rem 1.25rem 4rem;
+      }
+      h1 {
+        font-size: 2.125rem;
+        line-height: 1.15;
+        font-weight: 400;
+        margin: 0 0 1rem;
+      }
+      h2 {
+        font-size: 1.5rem;
+        line-height: 1.25;
+        font-weight: 400;
+        margin: 3rem 0 0.75rem;
+      }
+      p {
+        margin: 0 0 1rem;
+      }
+      a {
+        color: var(--link);
+        text-decoration: underline;
+        text-underline-offset: 0.15em;
+      }
+      :focus-visible {
+        outline: 2px solid var(--ink);
+        outline-offset: 2px;
+      }
+      .lead {
+        font-size: 1.25rem;
+        line-height: 1.45;
+        color: var(--muted);
+      }
+      figure {
+        /* The frames go edge to edge: a 320 px phone gives a frame all 320 px, the width the viewer is made for */
+        margin: 1.5rem -1.25rem;
+      }
+      iframe {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        /* Lined above and below; at a phone's width the sides are the screen's own edges */
+        background: #fefcf6;
+        border: 1px solid var(--rule);
+        border-left-width: 0;
+        border-right-width: 0;
+      }
+      figcaption {
+        margin: 0.5rem 1.25rem 0;
+        font-size: 0.9375rem;
+        color: var(--muted);
+      }
+      @media (min-width: 48rem) {
+        figure {
+          margin-left: 0;
+          margin-right: 0;
+        }
+        figcaption {
+          margin-left: 0;
+          margin-right: 0;
+        }
+        iframe {
+          border-left-width: 1px;
+          border-right-width: 1px;
+        }
+      }
+      pre {
+        margin: 0.5rem 0 0;
+        padding: 0.75rem 1rem;
+        overflow-x: auto;
+        background: var(--code);
+        font: 0.8125rem/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      }
+      code {
+        font-family: inherit;
+      }
+      ul {
+        margin: 0 0 1rem;
+        padding-left: 1.25rem;
+      }
+      li {
+        margin-bottom: 0.5rem;
+      }
+      footer {
+        margin-top: 3rem;
+        padding-top: 1rem;
+        border-top: 1px solid var(--rule);
+        font-size: 0.9375rem;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Three embeds of one synthetic civilisation</h1>
+        <p class="lead">
+          Nothing in the three frames below was said or done by a model. The replay is the synthetic sample that ships
+          with AgentCiv's replay viewer, written by a script so that the viewer can be tried without a recorded run.
+          It is put into this page the way a publisher would put a real one.
+        </p>
+      </header>
+
+      <p>
+        A replay is a directory of static files: one record per tick of who stood where, what each agent did and said,
+        and what the watcher made of it. The viewer reads that directory and nothing else, so it can sit on any static
+        host, and so can a page that embeds it. An embed is one frame whose address says what to show: the replay, the
+        tick, and what is selected. It starts paused. The reader plays it, scrubs it and opens its panels inside the
+        frame, as in the whole page. In the three frames below, which are as wide as this column, the panels are
+        behind the blue Panels button in each frame's top right corner.
+      </p>
+
+      <section>
+        <h2>A structure, selected at tick 6</h2>
+        <p>
+          At tick 6 the first shelter stands at the tile (1, 0). The address names that tile, so the frame opens with
+          the shelter marked on the map and the inspector on it. In a frame this narrow the inspector sits behind the
+          Panels button at the top right of the map; in a wider one it is a panel beside the map. Only the tick and
+          the tile were chosen by this page; everything else in the frame is what the sample holds for that tick.
+        </p>
+        <figure>
+          <iframe
+            src="replay.html?replay=data%2Fsample%2Fmanifest.json&amp;tick=6&amp;structure=1%2C0&amp;embed=true&amp;autoplay=false"
+            title="Synthetic sample: 20 ticks written by a script, not recorded from any model: the structure at [1, 0], tick 6"
+            width="100%"
+            height="400"
+            loading="lazy"
+            allow="clipboard-write"
+            allowfullscreen>
+          </iframe>
+          <figcaption>
+            The sample at tick 6, with the shelter at (1, 0) selected.
+            <a href="replay.html?replay=data%2Fsample%2Fmanifest.json&amp;tick=6&amp;structure=1%2C0" target="_blank" rel="noopener">Open the full replay at tick 6, in a new tab</a>.
+          </figcaption>
+        </figure>
+        <p>
+          The frame is the snippet the viewer's own Copy embed button gives for this view. Only the viewer's
+          address is different: the snippet names the page it was copied from, and here the viewer sits beside this
+          page, so the address is relative.
+        </p>
+<pre><code>&lt;iframe
+  src="replay.html?replay=data%2Fsample%2Fmanifest.json&amp;amp;tick=6&amp;amp;structure=1%2C0&amp;amp;embed=true&amp;amp;autoplay=false"
+  title="Synthetic sample: 20 ticks written by a script, not recorded from any model: the structure at [1, 0], tick 6"
+  width="100%"
+  height="400"
+  loading="lazy"
+  allow="clipboard-write"
+  allowfullscreen&gt;
+&lt;/iframe&gt;</code></pre>
+      </section>
+
+      <section>
+        <h2>The newcomer at the resume, tick 12</h2>
+        <p>
+          The sample's run log tells of two segments: the run stops after tick 11 and is resumed from tick 12, and a
+          sixth agent arrives with that tick. The address selects Agent 5, so the frame opens on the newcomer at its
+          first tick. The same address at tick 11 would have nothing to select, since Agent 5 did not exist then, and
+          the viewer would say so rather than show it.
+        </p>
+        <figure>
+          <iframe
+            src="replay.html?replay=data%2Fsample%2Fmanifest.json&amp;tick=12&amp;agent=5&amp;embed=true&amp;autoplay=false"
+            title="Synthetic sample: 20 ticks written by a script, not recorded from any model: Agent 5 at tick 12"
+            width="100%"
+            height="400"
+            loading="lazy"
+            allow="clipboard-write"
+            allowfullscreen>
+          </iframe>
+          <figcaption>
+            The sample at tick 12, with Agent 5 selected.
+            <a href="replay.html?replay=data%2Fsample%2Fmanifest.json&amp;tick=12&amp;agent=5" target="_blank" rel="noopener">Open the full replay at tick 12, in a new tab</a>.
+          </figcaption>
+        </figure>
+        <p>
+          An agent is named in an address by its number, which never changes, and never by a name it gave itself.
+        </p>
+<pre><code>&lt;iframe
+  src="replay.html?replay=data%2Fsample%2Fmanifest.json&amp;amp;tick=12&amp;amp;agent=5&amp;amp;embed=true&amp;amp;autoplay=false"
+  title="Synthetic sample: 20 ticks written by a script, not recorded from any model: Agent 5 at tick 12"
+  width="100%"
+  height="400"
+  loading="lazy"
+  allow="clipboard-write"
+  allowfullscreen&gt;
+&lt;/iframe&gt;</code></pre>
+      </section>
+
+      <section>
+        <h2>The rules at tick 17</h2>
+        <p>
+          By tick 17 one rule stands established: it was proposed at tick 8 and accepted by three of the five founders,
+          which crosses the share the run requires. The address asks for the rules panel, so that is the panel behind
+          the Panels button, and it shows the rule as it stood at that tick with who accepted it. Step back to tick 7
+          and the panel is empty, as the world was.
+        </p>
+        <figure>
+          <iframe
+            src="replay.html?replay=data%2Fsample%2Fmanifest.json&amp;tick=17&amp;panel=rules&amp;embed=true&amp;autoplay=false"
+            title="Synthetic sample: 20 ticks written by a script, not recorded from any model: tick 17"
+            width="100%"
+            height="400"
+            loading="lazy"
+            allow="clipboard-write"
+            allowfullscreen>
+          </iframe>
+          <figcaption>
+            The sample at tick 17, with the rules on show.
+            <a href="replay.html?replay=data%2Fsample%2Fmanifest.json&amp;tick=17&amp;panel=rules" target="_blank" rel="noopener">Open the full replay at tick 17, in a new tab</a>.
+          </figcaption>
+        </figure>
+<pre><code>&lt;iframe
+  src="replay.html?replay=data%2Fsample%2Fmanifest.json&amp;amp;tick=17&amp;amp;panel=rules&amp;amp;embed=true&amp;amp;autoplay=false"
+  title="Synthetic sample: 20 ticks written by a script, not recorded from any model: tick 17"
+  width="100%"
+  height="400"
+  loading="lazy"
+  allow="clipboard-write"
+  allowfullscreen&gt;
+&lt;/iframe&gt;</code></pre>
+      </section>
+
+      <section>
+        <h2>What each frame does</h2>
+        <ul>
+          <li>
+            It starts paused, and plays only when the reader asks. Copy link and Copy embed inside the
+            frame give the view the reader has reached, never the one this page wrote.
+          </li>
+          <li>
+            Its address follows the scrubber, so a link copied from inside the frame names the tick the reader is on.
+            A copied link never carries the embed flag: it opens the whole page.
+          </li>
+          <li>
+            About says where the replay came from and what was done to it along the way. For this sample it
+            says, in as many words, that a script wrote it.
+          </li>
+          <li>
+            Each frame reads the package for itself and keeps its own copy, so three on one page share nothing and
+            disagree about nothing. A frame that is off screen, or in a hidden tab, stops drawing until it is seen
+            again.
+          </li>
+        </ul>
+      </section>
+
+      <footer>
+        <p>
+          The replay is the repository's sample, in <code>examples/replay/data/sample</code>, made by
+          <code>scripts/generate_test_replay.py</code>. How to build and serve this page is in the repository's
+          <code>examples/replay/README.md</code>; what an address can say, how to host a package on another origin, and
+          what a host should send for caching are in
+          <a href="https://github.com/ScopeCreep-Labs/agentciv/blob/main/docs/replay-viewer.md">the viewer's documentation</a>.
+        </p>
+      </footer>
+    </main>
+  </body>
+</html>

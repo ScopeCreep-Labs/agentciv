@@ -871,8 +871,19 @@ export default function WorldCanvas() {
           const bBoxH = bFontSize + bPad * 2;
           const bAgentR = lerp(5, 9, 1 - bAgent.degradation_ratio);
           const bGap = 3 / zoom;
-          const bBoxX = bax - bBoxW / 2;
-          const bBoxY = bay - bAgentR - bGap - bBoxH;
+          // Centred above the agent, and moved in from an edge it would leave: a bubble the canvas cuts is not read
+          const bBoxX = keptOnScreen(bax, bBoxW, { zoom, offset: offsetX, pixels: cw });
+          // Above the agent where it fits whole; under it where it fits whole, top and bottom both
+          // (an agent just off the top edge has no room under it either); where neither fits, above
+          // and brought in to the top edge
+          const worldTop = (-offsetY + 2) / zoom;
+          const worldBottom = (ch - offsetY - 2) / zoom;
+          const bAbove = bay - bAgentR - bGap - bBoxH;
+          const bBelow = bay + bAgentR + bGap;
+          const fitsAbove = bAbove >= worldTop;
+          const fitsBelow = bBelow >= worldTop && bBelow + bBoxH <= worldBottom;
+          const above = fitsAbove || !fitsBelow;
+          const bBoxY = above ? Math.max(bAbove, worldTop) : bBelow;
 
           ctx.globalAlpha = bAlpha;
 
@@ -888,12 +899,15 @@ export default function WorldCanvas() {
           ctx.fill();
           ctx.stroke();
 
-          // Small pointer triangle
+          // Small pointer triangle, over the agent and within the bubble's own width
           const triSize = 2.5 / zoom;
+          const bPointX = Math.min(Math.max(bax, bBoxX + triSize), bBoxX + bBoxW - triSize);
+          const bEdge = above ? bBoxY + bBoxH : bBoxY;
+          const bTip = above ? bEdge + triSize : bEdge - triSize;
           ctx.beginPath();
-          ctx.moveTo(bax - triSize, bBoxY + bBoxH);
-          ctx.lineTo(bax, bBoxY + bBoxH + triSize);
-          ctx.lineTo(bax + triSize, bBoxY + bBoxH);
+          ctx.moveTo(bPointX - triSize, bEdge);
+          ctx.lineTo(bPointX, bTip);
+          ctx.lineTo(bPointX + triSize, bEdge);
           ctx.closePath();
           ctx.fillStyle = isMsg
             ? "rgba(227, 240, 250, 0.93)"
@@ -904,7 +918,7 @@ export default function WorldCanvas() {
           ctx.fillStyle = isMsg ? "#5B9BD5" : "#8C8578";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText(bubble.text, bax, bBoxY + bBoxH / 2);
+          ctx.fillText(bubble.text, bBoxX + bBoxW / 2, bBoxY + bBoxH / 2);
 
           ctx.globalAlpha = 1;
           ctx.restore();
@@ -1197,8 +1211,8 @@ export default function WorldCanvas() {
         style={{ touchAction: "none" }}
       />
 
-      {/* Zoom buttons (top-right): for fingers, and for anyone without a wheel */}
-      <div className="absolute top-3 right-3 z-10 flex flex-col gap-1">
+      {/* Zoom buttons (top-right): for fingers, and for anyone without a wheel. Under the Panels button where that is shown */}
+      <div className="absolute top-14 right-3 z-10 flex flex-col gap-1 md:top-3">
         {[
           ["Zoom in", "+", 1.5],
           ["Zoom out", "\u2212", 1 / 1.5],
@@ -1217,91 +1231,85 @@ export default function WorldCanvas() {
         ))}
       </div>
 
-      {/* Compact inline legend (bottom-left) */}
+      {/* Legend (bottom-left): one flow that wraps inside the map, so that on a narrow canvas every entry can be read */}
       <div
-        className="pointer-events-none absolute bottom-3 left-3 flex flex-col gap-1 rounded-lg px-3 py-2"
+        className="pointer-events-none absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-3 py-2 md:gap-x-4"
         style={{
           background: "rgba(255, 250, 240, 0.92)",
           border: `1px solid ${C.border}`,
           backdropFilter: "blur(4px)",
         }}
       >
-        <div className="flex items-center gap-4">
-          {/* Agents */}
-          <div className="flex items-center gap-1.5">
-            <span
-              className="inline-block h-3 w-3 rounded-full"
-              style={{ background: C.sage, border: "1px solid rgba(45,42,36,0.3)" }}
-            />
-            <span className="text-[10px]" style={{ color: C.inkMuted }}>Healthy agent</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span
-              className="inline-block h-2 w-2 rounded-full"
-              style={{ background: C.rose, border: "1px solid rgba(45,42,36,0.3)" }}
-            />
-            <span className="text-[10px]" style={{ color: C.inkMuted }}>Degraded</span>
-          </div>
-          {/* Structures */}
-          <div className="flex items-center gap-1.5">
-            <svg width="10" height="10" viewBox="0 0 10 10">
-              <polygon points="5,1 1,9 9,9" fill={C.earthLight} stroke="rgba(45,42,36,0.3)" strokeWidth="0.5" />
-            </svg>
-            <span className="text-[10px]" style={{ color: C.inkMuted }}>Shelter</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <svg width="10" height="10" viewBox="0 0 10 10">
-              <rect x="1" y="2" width="8" height="6" fill={C.goldLight} stroke="rgba(45,42,36,0.3)" strokeWidth="0.5" />
-            </svg>
-            <span className="text-[10px]" style={{ color: C.inkMuted }}>Storage</span>
-          </div>
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <span
+            className="inline-block h-3 w-3 rounded-full"
+            style={{ background: C.sage, border: "1px solid rgba(45,42,36,0.3)" }}
+          />
+          <span className="text-[10px]" style={{ color: C.inkMuted }}>Healthy agent</span>
         </div>
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-1.5">
-            <span
-              className="inline-block h-3 w-3 rounded-full"
-              style={{
-                background: "transparent",
-                boxShadow: `0 0 4px 2px rgba(197,150,43,0.4)`,
-                border: `1px solid rgba(197,150,43,0.3)`,
-              }}
-            />
-            <span className="text-[10px]" style={{ color: C.inkMuted }}>High social wellbeing</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <svg width="14" height="6" viewBox="0 0 14 6">
-              <line x1="0" y1="3" x2="14" y2="3" stroke={C.skyLight} strokeWidth="1.5" />
-            </svg>
-            <span className="text-[10px]" style={{ color: C.inkMuted }}>Talking</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <svg width="14" height="6" viewBox="0 0 14 6">
-              <line x1="0" y1="3" x2="14" y2="3" stroke={C.skyLight} strokeWidth="1.5" strokeDasharray="3 3" />
-            </svg>
-            <span className="text-[10px]" style={{ color: C.inkMuted }}>Broadcast</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span
-              className="inline-block h-3 w-3 rounded-full"
-              style={{
-                background: "transparent",
-                boxShadow: `0 0 3px 1px rgba(197,150,43,0.6)`,
-                border: `1px solid ${C.gold}`,
-              }}
-            />
-            <span className="text-[10px]" style={{ color: C.inkMuted }}>Innovation</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span
-              className="inline-block h-3 w-3 rounded-full"
-              style={{
-                background: "transparent",
-                boxShadow: `0 0 4px 2px rgba(147, 112, 219, 0.4)`,
-                border: `1px solid rgba(147, 112, 219, 0.5)`,
-              }}
-            />
-            <span className="text-[10px]" style={{ color: C.inkMuted }}>High curiosity</span>
-          </div>
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <span
+            className="inline-block h-2 w-2 rounded-full"
+            style={{ background: C.rose, border: "1px solid rgba(45,42,36,0.3)" }}
+          />
+          <span className="text-[10px]" style={{ color: C.inkMuted }}>Degraded</span>
+        </div>
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <svg width="10" height="10" viewBox="0 0 10 10">
+            <polygon points="5,1 1,9 9,9" fill={C.earthLight} stroke="rgba(45,42,36,0.3)" strokeWidth="0.5" />
+          </svg>
+          <span className="text-[10px]" style={{ color: C.inkMuted }}>Shelter</span>
+        </div>
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <svg width="10" height="10" viewBox="0 0 10 10">
+            <rect x="1" y="2" width="8" height="6" fill={C.goldLight} stroke="rgba(45,42,36,0.3)" strokeWidth="0.5" />
+          </svg>
+          <span className="text-[10px]" style={{ color: C.inkMuted }}>Storage</span>
+        </div>
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <span
+            className="inline-block h-3 w-3 rounded-full"
+            style={{
+              background: "transparent",
+              boxShadow: `0 0 4px 2px rgba(197,150,43,0.4)`,
+              border: `1px solid rgba(197,150,43,0.3)`,
+            }}
+          />
+          <span className="text-[10px]" style={{ color: C.inkMuted }}>High social wellbeing</span>
+        </div>
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <svg width="14" height="6" viewBox="0 0 14 6">
+            <line x1="0" y1="3" x2="14" y2="3" stroke={C.skyLight} strokeWidth="1.5" />
+          </svg>
+          <span className="text-[10px]" style={{ color: C.inkMuted }}>Talking</span>
+        </div>
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <svg width="14" height="6" viewBox="0 0 14 6">
+            <line x1="0" y1="3" x2="14" y2="3" stroke={C.skyLight} strokeWidth="1.5" strokeDasharray="3 3" />
+          </svg>
+          <span className="text-[10px]" style={{ color: C.inkMuted }}>Broadcast</span>
+        </div>
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <span
+            className="inline-block h-3 w-3 rounded-full"
+            style={{
+              background: "transparent",
+              boxShadow: `0 0 3px 1px rgba(197,150,43,0.6)`,
+              border: `1px solid ${C.gold}`,
+            }}
+          />
+          <span className="text-[10px]" style={{ color: C.inkMuted }}>Innovation</span>
+        </div>
+        <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <span
+            className="inline-block h-3 w-3 rounded-full"
+            style={{
+              background: "transparent",
+              boxShadow: `0 0 4px 2px rgba(147, 112, 219, 0.4)`,
+              border: `1px solid rgba(147, 112, 219, 0.5)`,
+            }}
+          />
+          <span className="text-[10px]" style={{ color: C.inkMuted }}>High curiosity</span>
         </div>
       </div>
 
@@ -1334,6 +1342,24 @@ export default function WorldCanvas() {
 // ---------------------------------------------------------------------------
 // Drawing helpers
 // ---------------------------------------------------------------------------
+
+/**
+ * Where a box `width` world units wide, centred on `centre`, starts so that it
+ * is drawn whole: moved in from an edge of the canvas it would otherwise
+ * leave, by a two-pixel margin; one wider than all that is on screen starts
+ * at the edge. The canvas shows the world from `-offset / zoom` to
+ * `(pixels - offset) / zoom`.
+ */
+export function keptOnScreen(
+  centre: number,
+  width: number,
+  view: { zoom: number; offset: number; pixels: number },
+): number {
+  const margin = 2 / view.zoom;
+  const left = -view.offset / view.zoom + margin;
+  const right = (view.pixels - view.offset) / view.zoom - margin - width;
+  return Math.min(Math.max(centre - width / 2, left), Math.max(left, right));
+}
 
 function drawStructure(
   ctx: CanvasRenderingContext2D,

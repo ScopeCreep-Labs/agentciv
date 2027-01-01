@@ -98,8 +98,18 @@ export default function AboutPanel({ source, info, reports, onClose }: AboutPane
   const older = source.formatVersion === 0;
   const models = info.models && "provider" in info.models ? info.models : null;
   const ticksSource = `recorded: ${older ? "metadata.json" : "the snapshots"}`;
-  const window = (w: CommitWindow) =>
-    `not recorded; the run was made between ${w.before ?? "?"} and ${w.after ?? "?"}${w.during.length ? `, with ${w.during.length} commits during it` : ""}`;
+  // Each end of the window named, or its absence said: a run made before a repository's first commit has none before it
+  const window = (w: CommitWindow) => {
+    const ends =
+      w.before && w.after
+        ? `between ${w.before} and ${w.after}`
+        : w.before
+          ? `after ${w.before}, with no later commit`
+          : w.after
+            ? `before ${w.after}, with no earlier commit`
+            : "with no commit of the repository around it";
+    return `not recorded; the run was made ${ends}${w.during.length ? `, with ${w.during.length} commits during it` : ""}`;
+  };
   const integrity = older
     ? "The files are not checked: this package has no index (the older layout)."
     : source.integrity === "digest"

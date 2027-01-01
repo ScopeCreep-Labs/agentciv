@@ -7,6 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:replay": "vite build --config vite.replay.config.ts",
+    "build:example": "node scripts/build-example.mjs",
+    "preview:example": "vite preview --outDir ../../examples/replay --port 4174 --strictPort",
     "test": "vitest run",
     "preview": "vite preview"
   },

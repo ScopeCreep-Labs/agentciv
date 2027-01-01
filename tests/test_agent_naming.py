@@ -17,13 +17,15 @@ from src.types import Action, ActionType, EventBus, Position
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Files that hold words written for a person or a model. The viewer's source is
-# not in the repository and is checked on a machine that has it.
+# Files that hold words written for a person or a model. The examples' pages are
+# named one by one, since the viewer's build lands beside them and is not written.
 WRITTEN = [
     ("", "*.md"),  # the repository's own pages
     ("src", "*.py"),
     ("scripts", "*.py"),
     ("docs", "*.md"),
+    ("examples", "*.md"),
+    ("examples", "article.html"),
     ("src/frontend/src", "*.ts"),
     ("src/frontend/src", "*.tsx"),
 ]
@@ -98,6 +100,8 @@ def test_the_guard_reads_the_pages_it_names():
 
     assert "README.md" in read
     assert "FUTURE_DIRECTIONS.md" in read
+    assert "examples/replay/README.md" in read
+    assert "examples/replay/article.html" in read
     assert "src/agents/agentic_loop.py" in read
     assert "scripts/interview_agents.py" in read
 

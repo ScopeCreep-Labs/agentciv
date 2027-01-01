@@ -1,0 +1,718 @@
+{
+  "format": "agentciv-replay",
+  "format_version": 1,
+  "experiment": {
+    "id": {
+      "value": "synthetic-sample",
+      "source": "supplied by the operator"
+    },
+    "title": {
+      "value": "Synthetic sample: 20 ticks written by a script, not recorded from any model",
+      "source": "supplied by the operator"
+    }
+  },
+  "time": {
+    "started": {
+      "value": "2025-12-01T14:40:00Z",
+      "source": "recorded: the first bus event's timestamp"
+    },
+    "completed": {
+      "value": "2025-12-01T15:59:58Z",
+      "source": "recorded: the last bus event's timestamp"
+    }
+  },
+  "ticks": {
+    "value": {
+      "min": 0,
+      "max": 19,
+      "snapshots": 20
+    },
+    "source": "recorded: the snapshots"
+  },
+  "runtime": {
+    "running_seconds": {
+      "value": 3033,
+      "source": "derived: the run log's dated lines, from each segment's first to its last"
+    },
+    "wall_seconds": {
+      "value": 4804,
+      "source": "derived: the run log's first and last dated lines"
+    },
+    "segments": [
+      {
+        "from_tick": 0,
+        "to_tick": 12,
+        "ran_ticks": 12,
+        "seconds": 1804,
+        "ended": true
+      },
+      {
+        "from_tick": 12,
+        "to_tick": 20,
+        "ran_ticks": 8,
+        "seconds": 1229,
+        "ended": true
+      }
+    ]
+  },
+  "source": {
+    "repository_url": {
+      "value": "https://github.com/ScopeCreep-Labs/agentciv",
+      "source": "supplied by the operator"
+    },
+    "upstream_url": {
+      "value": "https://github.com/agentciv/agentciv",
+      "source": "supplied by the operator"
+    },
+    "engine_version": {
+      "value": null,
+      "reason": "the run does not record the version of the engine that ran it"
+    },
+    "commit": {
+      "value": null,
+      "reason": "the run does not record the commit it ran with; see commit_window"
+    },
+    "commit_window": {
+      "value": {
+        "before": null,
+        "after": "b7d52b1",
+        "during": []
+      },
+      "source": "derived: the history of the repository at export, by commit time: the last commit at or before the run's start, those during it, and the first after its completion"
+    }
+  },
+  "models": {
+    "provider": {
+      "value": "synthetic",
+      "source": "recorded: config.yaml"
+    },
+    "backends": {
+      "default": {
+        "model_name": "none: a script wrote every word",
+        "llm_temperature": 0.7,
+        "llm_max_tokens": 300,
+        "llm_timeout_seconds": 30.0,
+        "llm_tool_calling": false,
+        "llm_extra_body": {},
+        "max_concurrent_llm_calls": 10
+      }
+    },
+    "agents_assigned": {}
+  },
+  "seed": {
+    "value": 20261227,
+    "source": "supplied by the operator"
+  },
+  "config": {
+    "value": {
+      "agent_backends": {},
+      "agent_base_movement_speed": 1.0,
+      "agent_bond_social_multiplier": 2.0,
+      "agent_bond_threshold": 10,
+      "agent_carry_capacity": 3,
+      "agent_communication_range": 2,
+      "agent_curiosity_decay_rate": 0.003,
+      "agent_curiosity_discovery_bonus": 0.04,
+      "agent_curiosity_exploration_bonus": 0.03,
+      "agent_curiosity_learning_bonus": 0.01,
+      "agent_curiosity_social_bonus": 0.02,
+      "agent_degradation_rate": 0.01,
+      "agent_gather_restore": 0.3,
+      "agent_memory_capacity": 100,
+      "agent_memory_decay": false,
+      "agent_needs_depletion_rate": 0.02,
+      "agent_perception_range": 3,
+      "agent_recovery_rate": 0.02,
+      "agent_reflection_interval": 25,
+      "agent_wellbeing_decay_rate": 0.005,
+      "agent_wellbeing_interaction_bonus": 0.05,
+      "agent_wellbeing_proximity_bonus": 0.01,
+      "crowding_depletion_multiplier": 1.5,
+      "enable_collective_rules": true,
+      "enable_composition": true,
+      "enable_environmental_coevolution": true,
+      "enable_environmental_shifts": true,
+      "enable_innovation": true,
+      "enable_milestone_reports": true,
+      "enable_specialisation": true,
+      "grid_height": 8,
+      "grid_width": 8,
+      "heavy_gathering_regen_penalty": 0.5,
+      "initial_agent_count": 5,
+      "innovation_evaluation_model": "",
+      "llm_backends": {},
+      "llm_extra_body": {},
+      "llm_max_tokens": 300,
+      "llm_temperature": 0.7,
+      "llm_timeout_seconds": 30.0,
+      "llm_tool_calling": false,
+      "log_level": "INFO",
+      "max_active_rules": 5,
+      "max_concurrent_llm_calls": 10,
+      "max_interactions_per_tick": 3,
+      "max_steps_per_agentic_turn": 4,
+      "model_name": "none: a script wrote every word",
+      "model_provider": "synthetic",
+      "movement_cost": {
+        "dense": 3,
+        "plain": 1,
+        "rocky": 2
+      },
+      "narrative_report_interval": 50,
+      "new_agent_interval": 50,
+      "new_agent_spawn": "random",
+      "repair_health_restore": 1.0,
+      "resource_cluster_count": 3,
+      "resource_cluster_radius": 5,
+      "resource_depletion_rate": 0.1,
+      "resource_distribution": "clustered",
+      "resource_max_per_tile": 1.0,
+      "resource_regeneration_rate": 0.05,
+      "resource_types": [
+        "water",
+        "food",
+        "material"
+      ],
+      "rule_establishment_threshold": 0.6,
+      "rule_need_depletion_reduction": 0.02,
+      "save_interval": 10,
+      "settlement_need_depletion_reduction": 0.15,
+      "settlement_range": 2,
+      "settlement_structure_threshold": 4,
+      "settlement_wellbeing_bonus": 0.01,
+      "shift_interval": 500,
+      "shift_severity": "moderate",
+      "show_agent_reasoning": true,
+      "show_conversations": true,
+      "specialisation_bonus": 0.1,
+      "specialisation_threshold": 20,
+      "specialisation_tiers": {
+        "expert": {
+          "bonus": 0.3,
+          "threshold": 40
+        },
+        "master": {
+          "bonus": 0.5,
+          "threshold": 60
+        },
+        "novice": {
+          "bonus": 0.05,
+          "threshold": 10
+        },
+        "skilled": {
+          "bonus": 0.15,
+          "threshold": 20
+        }
+      },
+      "structure_maintenance_cost": 0.01,
+      "structure_regen_bonus": 0.15,
+      "structures": {
+        "marker": {
+          "decay_rate": 0.002,
+          "effect": "persistent_message",
+          "requires": [
+            "material"
+          ]
+        },
+        "path": {
+          "decay_rate": 0.0005,
+          "effect": "reduce_movement_cost",
+          "effect_strength": 0.5,
+          "requires": [
+            "material",
+            "material"
+          ]
+        },
+        "shelter": {
+          "decay_rate": 0.001,
+          "effect": "reduce_degradation",
+          "effect_strength": 0.5,
+          "requires": [
+            "water",
+            "material"
+          ]
+        },
+        "storage": {
+          "capacity": 10,
+          "decay_rate": 0.001,
+          "effect": "store_resources",
+          "requires": [
+            "food",
+            "material"
+          ]
+        }
+      },
+      "terrain_types": [
+        "plain",
+        "rocky",
+        "dense"
+      ],
+      "ticks_per_real_minute": 0
+    },
+    "source": "recorded: config.yaml: the engine's parameters as written"
+  },
+  "config_keys_left_out": {
+    "value": [],
+    "source": "written by this export"
+  },
+  "interventions": [
+    {
+      "tick": 12,
+      "what": "resumed from a saved state",
+      "source": "recorded: run.log",
+      "at": "2025-12-01 15:39:30"
+    }
+  ],
+  "anomalies": [],
+  "limitations": [
+    {
+      "text": "Synthetic: every event, word, structure and rule in this package was written by scripts/generate_test_replay.py from templates, and each tick report was computed by the engine from that invented world. No model ran, and nothing here is evidence of anything.",
+      "source": "supplied by the operator"
+    },
+    {
+      "text": "The run is dated 1 December 2025, before this repository's first commit, so the code section names no commit before it. The script that wrote the package is its provenance.",
+      "source": "supplied by the operator"
+    },
+    {
+      "text": "A resume at tick 12, the second segment of the run log and the newcomer who arrives with that tick, where the run is long enough to hold them, are written to show what the viewer does with them, not because a run was resumed. The chronicle's narratives say in their text that no watcher wrote them.",
+      "source": "supplied by the operator"
+    },
+    {
+      "text": "Seeded by the script: the world was generated from seed 20261227, and the same seed gives the same run.",
+      "source": "supplied by the operator"
+    }
+  ],
+  "reviewed_findings": [],
+  "viewer": {
+    "grid": {
+      "value": {
+        "width": 8,
+        "height": 8
+      },
+      "source": "recorded: the last snapshot"
+    },
+    "rule_establishment_threshold": {
+      "value": 0.6,
+      "source": "recorded: config.yaml"
+    },
+    "agents": {
+      "0": {
+        "first_tick": 0,
+        "last_tick": 19
+      },
+      "1": {
+        "first_tick": 0,
+        "last_tick": 19
+      },
+      "2": {
+        "first_tick": 0,
+        "last_tick": 19
+      },
+      "3": {
+        "first_tick": 0,
+        "last_tick": 19
+      },
+      "4": {
+        "first_tick": 0,
+        "last_tick": 19
+      },
+      "5": {
+        "first_tick": 12,
+        "last_tick": 19
+      }
+    }
+  },
+  "files": {
+    "world": {
+      "value": {
+        "pattern": "world/tick_{tick:06d}.json",
+        "first_tick": 0,
+        "last_tick": 19,
+        "count": 20
+      },
+      "source": "written by this export"
+    },
+    "events": {
+      "value": {
+        "pattern": "events/tick_{tick:06d}.json",
+        "first_tick": 0,
+        "last_tick": 19,
+        "files": 20,
+        "count": 613,
+        "dropped": 0,
+        "from": "bus_events.jsonl"
+      },
+      "source": "written by this export"
+    },
+    "agents": {
+      "value": {
+        "pattern": "agents/{agent}/chunk_{start:06d}_{end:06d}.json",
+        "chunk_ticks": 50
+      },
+      "source": "written by this export"
+    },
+    "conversations": {
+      "value": {
+        "pattern": "conversations/agent-{agent}.json",
+        "agents": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "dropped": 0
+      },
+      "source": "written by this export"
+    },
+    "chronicle": {
+      "value": {
+        "path": "chronicle.json",
+        "entries": 26
+      },
+      "source": "written by this export"
+    },
+    "index": {
+      "value": [
+        {
+          "path": "agents/0/chunk_000000_000019.json",
+          "bytes": 47918,
+          "sha256": "de476a1652a30cbcbbb0619cde22e17d10d7ca3e7e952e4f81fe96e6f57839d7"
+        },
+        {
+          "path": "agents/1/chunk_000000_000019.json",
+          "bytes": 48084,
+          "sha256": "39f239dc3f77c33445af404fa2bc5670d2d0064702bc3771cb59e2fead1d692f"
+        },
+        {
+          "path": "agents/2/chunk_000000_000019.json",
+          "bytes": 48381,
+          "sha256": "b7e6ef57d854acf2c576f6254fc8477b9033ff737f015d363e50713bfda0781d"
+        },
+        {
+          "path": "agents/3/chunk_000000_000019.json",
+          "bytes": 48318,
+          "sha256": "632758f1b8b21c94cc975d9572d339929bac6cbb9f4282585108587db9928c43"
+        },
+        {
+          "path": "agents/4/chunk_000000_000019.json",
+          "bytes": 48194,
+          "sha256": "2c350e04d33943149cec25030e0c2c02bf64894fa7ac2b1588b3ff612d21c438"
+        },
+        {
+          "path": "agents/5/chunk_000012_000019.json",
+          "bytes": 13776,
+          "sha256": "eb020757e443387ed6f0106097311a57f1e418c3c59a7f36800884f3cd99d23f"
+        },
+        {
+          "path": "chronicle.json",
+          "bytes": 21137,
+          "sha256": "14e32351068fdcf73d5fca218d779e390a23a045314877edc0ba2f857f04269e"
+        },
+        {
+          "path": "conversations/agent-0.json",
+          "bytes": 225,
+          "sha256": "7a659cb51168d80cd25492c782ab19b9cb473b6e75b88c19f52fa6f5f2e79ad6"
+        },
+        {
+          "path": "conversations/agent-1.json",
+          "bytes": 225,
+          "sha256": "7a659cb51168d80cd25492c782ab19b9cb473b6e75b88c19f52fa6f5f2e79ad6"
+        },
+        {
+          "path": "conversations/agent-2.json",
+          "bytes": 123,
+          "sha256": "a85ac91d72a28f04453d5f922a5b0986b40e785f0fabfa559500ce22a173b369"
+        },
+        {
+          "path": "conversations/agent-3.json",
+          "bytes": 123,
+          "sha256": "a85ac91d72a28f04453d5f922a5b0986b40e785f0fabfa559500ce22a173b369"
+        },
+        {
+          "path": "conversations/agent-4.json",
+          "bytes": 123,
+          "sha256": "a85ac91d72a28f04453d5f922a5b0986b40e785f0fabfa559500ce22a173b369"
+        },
+        {
+          "path": "conversations/agent-5.json",
+          "bytes": 123,
+          "sha256": "a85ac91d72a28f04453d5f922a5b0986b40e785f0fabfa559500ce22a173b369"
+        },
+        {
+          "path": "events/tick_000000.json",
+          "bytes": 4648,
+          "sha256": "fc514d72d9a2d35a331fd32bd4aefc0f4e026fc04453e64ddd902a6d3c1aff33"
+        },
+        {
+          "path": "events/tick_000001.json",
+          "bytes": 4646,
+          "sha256": "dfa04bd4e330d3f457c6acb5517eba7b1ddbe7a7843c1ed01c9a207175574ce7"
+        },
+        {
+          "path": "events/tick_000002.json",
+          "bytes": 4641,
+          "sha256": "8ead4ec34d32bc44cd31e77f6ce59957b701c0846d1aee9182e31023d241103c"
+        },
+        {
+          "path": "events/tick_000003.json",
+          "bytes": 4596,
+          "sha256": "52b1b1fb85abc2f9e88b5b9989f9cac9959b47b45aa6652a76ae2884b4144572"
+        },
+        {
+          "path": "events/tick_000004.json",
+          "bytes": 4614,
+          "sha256": "79f0f081546d3877dafff19ed4c3805be4301a8f60a41a7aba7ddb552f59d241"
+        },
+        {
+          "path": "events/tick_000005.json",
+          "bytes": 4638,
+          "sha256": "c233f420c448f7ccfca4fefd60f02bb0e662aa9b1feaf0b6380ac0b31af6d838"
+        },
+        {
+          "path": "events/tick_000006.json",
+          "bytes": 5352,
+          "sha256": "c79ef81d23b636846ebef79cc303f4dd06c34b389aae6d30965fe2c3498f2add"
+        },
+        {
+          "path": "events/tick_000007.json",
+          "bytes": 4893,
+          "sha256": "f2eae4a738a394d0aa24166129e12440e5ca58fa686f4a1a3c1bb65a0362f6e3"
+        },
+        {
+          "path": "events/tick_000008.json",
+          "bytes": 4989,
+          "sha256": "28ee558d33ac6360866fe2a3edfc5b3018168a5e0e973f9ffa1c17e873d1f446"
+        },
+        {
+          "path": "events/tick_000009.json",
+          "bytes": 4887,
+          "sha256": "a33326ca89cee1b23f8d4646266e1ac2f5fa3fdf2b16cd7f2dc6565258f66a46"
+        },
+        {
+          "path": "events/tick_000010.json",
+          "bytes": 4963,
+          "sha256": "41ce3b925fc5f02f028575f0813d35eb0415d2a3f19c33c2e0f30be98c438c0b"
+        },
+        {
+          "path": "events/tick_000011.json",
+          "bytes": 4670,
+          "sha256": "4e916f1a7d9a8f20d290f45b98e2065f94b0cff06475e025e192a174fd470fb2"
+        },
+        {
+          "path": "events/tick_000012.json",
+          "bytes": 5009,
+          "sha256": "d87f4659f7ee386c58568a36abc74aa83b7752fabcfef9f887abee2f75613c01"
+        },
+        {
+          "path": "events/tick_000013.json",
+          "bytes": 5708,
+          "sha256": "8206c14c08b7149da1581b10c6a5d12ae8e121c2a34ab1694f881253bb6d088a"
+        },
+        {
+          "path": "events/tick_000014.json",
+          "bytes": 5754,
+          "sha256": "231ff331c09f58761796a4ac61a66f751242510d42d1d24b91b0c2e1b7969580"
+        },
+        {
+          "path": "events/tick_000015.json",
+          "bytes": 5657,
+          "sha256": "63cbba8fb2df0612b5b3c529c36ad9527c08f3ebcdaf3bef65fb03d3dc35f909"
+        },
+        {
+          "path": "events/tick_000016.json",
+          "bytes": 5512,
+          "sha256": "975b6e0f1e20ad5c29dc2deeeec641200129af97ca5aa0b63177959779b5f0de"
+        },
+        {
+          "path": "events/tick_000017.json",
+          "bytes": 5579,
+          "sha256": "a6042b323d1cab0756a51e9501f285586d703b47252bc60964553c7985d0cf8c"
+        },
+        {
+          "path": "events/tick_000018.json",
+          "bytes": 5354,
+          "sha256": "ff3e83817c6a075be401b1ef1a371ea156b2e5ce1fd73f10b6663d97ab1c72c8"
+        },
+        {
+          "path": "events/tick_000019.json",
+          "bytes": 5352,
+          "sha256": "e28a28f486d25ee3054f87ee15316597a89e6a3cccc20fa02d213793b7169e48"
+        },
+        {
+          "path": "world/tick_000000.json",
+          "bytes": 36133,
+          "sha256": "8b3f9206f3013668433979f556b9eda886bda58231ac9e2e46a753be0a3ecbeb",
+          "written_at": "2025-12-01T14:42:29Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000001.json",
+          "bytes": 36100,
+          "sha256": "1a51277c2e0be29b0c20a3c6901517bc2a52999d332f04d4f52872a97b3162f5",
+          "written_at": "2025-12-01T14:44:59Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000002.json",
+          "bytes": 36058,
+          "sha256": "489290e13e8a36a24d5336c4bd34da8f9c3fb48a64921076b302d9d070acf140",
+          "written_at": "2025-12-01T14:47:29Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000003.json",
+          "bytes": 36190,
+          "sha256": "b153c7a3cf8e6749c94b6234053dc96418e6fc6bf3154ddb724f5ed50e7c2216",
+          "written_at": "2025-12-01T14:49:59Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000004.json",
+          "bytes": 36159,
+          "sha256": "54f645f155ef4290c6cd9bbdb980273aa94594143f90777cbcbd1d4484b8ae3f",
+          "written_at": "2025-12-01T14:52:29Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000005.json",
+          "bytes": 36103,
+          "sha256": "7ebc311a19e15022aff46ab2f1cca2c45c716df3548e24b9afac0a384acded4e",
+          "written_at": "2025-12-01T14:54:59Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000006.json",
+          "bytes": 36257,
+          "sha256": "7561d2c998e6dab4141b083d6ed8eec901cdd209f39114e77779066470e4e12d",
+          "written_at": "2025-12-01T14:57:29Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000007.json",
+          "bytes": 36279,
+          "sha256": "7b5371c6742df8a49844d808896aa868ebd6fe799ae402c4799457b294738107",
+          "written_at": "2025-12-01T14:59:59Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000008.json",
+          "bytes": 36426,
+          "sha256": "16f4764af03062cf3700375ace0678665f142e399eae0b6a25a1912d5eae986c",
+          "written_at": "2025-12-01T15:02:29Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000009.json",
+          "bytes": 36397,
+          "sha256": "7dbcb1e33976aa33872bbb89a5f5237c6a71b3377d765925ae430d43a2396f0b",
+          "written_at": "2025-12-01T15:04:59Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000010.json",
+          "bytes": 36386,
+          "sha256": "c81e5d969742ae8de7a23330d2ed94583e0168e56361b306835c64d020648be7",
+          "written_at": "2025-12-01T15:07:29Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000011.json",
+          "bytes": 36415,
+          "sha256": "e549d3fb7175dbc6e97ba0a46f2161f8f4abb0ccfa207b20060cdd7fae14d2ff",
+          "written_at": "2025-12-01T15:09:59Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000012.json",
+          "bytes": 37353,
+          "sha256": "03b246a5f263721cc03681ab5f877e314a6645a3391e0ea17ed112430bf2221d",
+          "written_at": "2025-12-01T15:42:29Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000013.json",
+          "bytes": 37707,
+          "sha256": "b0b6de91b49fd763c5dcaf32b16b1dbfd3dbc50ca808e69aa246b550c2622924",
+          "written_at": "2025-12-01T15:44:59Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000014.json",
+          "bytes": 37821,
+          "sha256": "a7a915d2060dd2be3e2808da7f1ec3d30b23e172cc0314d6eaf6f0cd00fa9388",
+          "written_at": "2025-12-01T15:47:29Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000015.json",
+          "bytes": 37889,
+          "sha256": "2a252fffe04f8a3ac3e8e91ef3a1d1ff35aaefaa1b731711202272a2d78499b7",
+          "written_at": "2025-12-01T15:49:59Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000016.json",
+          "bytes": 37877,
+          "sha256": "79f0940566c081e31702e93a1705c4fa9e9e3f8f2c883fc2ab8a2a281d3286b0",
+          "written_at": "2025-12-01T15:52:29Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000017.json",
+          "bytes": 37854,
+          "sha256": "8d44ab6e9d6a49d144e42acf8c426708980118ae8170760f507504b866c7b1f6",
+          "written_at": "2025-12-01T15:54:59Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000018.json",
+          "bytes": 37844,
+          "sha256": "7f1140acb8af3cbb7665143c15fff9c78f021c5b8c135f60044cf6918f01d372",
+          "written_at": "2025-12-01T15:57:29Z",
+          "written_from": "recorded: the snapshot's written_at"
+        },
+        {
+          "path": "world/tick_000019.json",
+          "bytes": 37865,
+          "sha256": "5ae55e38d0833b90246db3d5a958441d2b99bc269db6dad84b3fe48e38f718fb",
+          "written_at": "2025-12-01T15:59:59Z",
+          "written_from": "recorded: the snapshot's written_at"
+        }
+      ],
+      "source": "written by this export"
+    },
+    "checksums": {
+      "value": {
+        "path": "checksums.json",
+        "algorithm": "sha256",
+        "format": "<hex digest>  <path>, one per line, sorted by path, as sha256sum writes"
+      },
+      "source": "written by this export"
+    }
+  },
+  "unavailable": [
+    {
+      "field": "source.engine_version",
+      "reason": "the run does not record the version of the engine that ran it"
+    },
+    {
+      "field": "source.commit",
+      "reason": "the run does not record the commit it ran with; see commit_window"
+    }
+  ],
+  "generated": {
+    "by": "src/replay/package.py, by way of scripts/generate_test_replay.py",
+    "format_version": 1,
+    "at": "2027-01-01T20:06:11Z",
+    "exporter_version": {
+      "value": "0.2.0",
+      "source": "recorded: the agentciv-sim package installed at export"
+    },
+    "exporter_commit": {
+      "value": "cccf2cc",
+      "source": "recorded: the repository at export"
+    }
+  }
+}

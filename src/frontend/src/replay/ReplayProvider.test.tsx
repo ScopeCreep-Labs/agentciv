@@ -11,7 +11,7 @@ import { act } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ReplayProvider, type ReplayInitial } from "../hooks/useReplayEngine";
 import { useSimulation } from "../simulation/context";
-import { open, package_legacy, package_v1, PILOT, served } from "./fixtures";
+import { type Files, open, package_legacy, package_v1, PILOT, served } from "./fixtures";
 import { openReplaySource, type ReplaySource } from "./source";
 import { flush, type Rendered, renderForTest, stubObservers } from "./renderForTest";
 import AgentInspector from "../components/fishbowl/AgentInspector";
@@ -112,7 +112,8 @@ const tickIs = (read: Read, tick: number) => () => read().agents !== null && rea
 test("the tick shown first is the one asked for, with its own agents, structures, rules and chronicle, and nothing of another tick", async () => {
   const { fetch, asked } = served(package_v1());
   const { rendered, read } = await mount(await openReplaySource(PILOT, { fetch }), { tick: 0 });
-  await rendered.wait(() => read().agents !== null, "the first tick");
+  // Each tick waited for with its feed, which lands after its world
+  await rendered.wait(() => read().agents !== null && read().feed === 2, "the first tick, with its feed");
   expect(asked).toContain("world/tick_000001.json");
   expect(asked).not.toContain("world/tick_000002.json");
   expect(asked.some((p) => p.startsWith("agents/"))).toBe(false);
@@ -137,7 +138,7 @@ test("the tick shown first is the one asked for, with its own agents, structures
   });
 
   await rendered.click(button(rendered, "to 2"));
-  await rendered.wait(tickIs(read, 2), "tick 2");
+  await rendered.wait(() => tickIs(read, 2) && read().feed === 3, "tick 2, with its feed");
   expect(read().agents).toEqual([0, 1]);
   expect(read().structures).toEqual(2);
   expect(read().rules).toEqual([true]);
@@ -145,7 +146,7 @@ test("the tick shown first is the one asked for, with its own agents, structures
   expect(read().feed).toEqual(3);
 
   await rendered.click(button(rendered, "to 0"));
-  await rendered.wait(tickIs(read, 0), "back to tick 0");
+  await rendered.wait(() => tickIs(read, 0) && read().feed === 2, "back to tick 0, with its feed");
   expect(read().agents).toEqual([0]);
   expect(read().structures).toEqual(0);
   expect(read().rules).toEqual([]);
@@ -155,7 +156,8 @@ test("the tick shown first is the one asked for, with its own agents, structures
 
 test("the first tick is the last one where none is asked for, and the feed holds the events up to it", async () => {
   const { rendered, read } = await mount(await open(package_v1()), {});
-  await rendered.wait(tickIs(read, 2), "the last tick");
+  // The feed of the tick lands after its world: both are waited for
+  await rendered.wait(() => tickIs(read, 2) && read().feed === 3, "the last tick, with the events up to it");
   expect(read().feed).toEqual(3);
   expect(read().playing).toEqual(false);
   expect(read().problem).toBeNull();
@@ -209,6 +211,66 @@ async function advance(ms: number) {
   await flush();
 }
 
+/**
+ * Real turns for what a landing then does, once its body is read.
+ */
+async function settle(turns = 8) {
+  for (let turn = 0; turn < turns; turn++) await flush();
+}
+
+/**
+ * A package whose file `delayed` answers after `ms` of the fake clock, and a
+ * way of knowing when the viewer has dealt with it: `landed()` returns once
+ * its bytes have been delivered to the viewer, a check of them against the
+ * package's index has been completed after that (a digest the browser works
+ * out off the thread, in its own time), none is still being worked out, and
+ * a few turns have passed for what the landing then does. The watching
+ * begins as soon as the package is made: the whole landing can happen inside
+ * an advance of the fake clock, and no number of turns after it guarantees
+ * that it has, since the body and the digest are read over tasks the fake
+ * clock does not own.
+ */
+function withDelayedBody(files: Files, delayed: string, ms: number) {
+  let delivered = false;
+  const subtle = globalThis.crypto.subtle;
+  const digest = subtle.digest.bind(subtle);
+  let checking = 0;
+  let checkedAfterDelivery = 0;
+  const spy = vi.spyOn(subtle, "digest").mockImplementation(async (algorithm, data) => {
+    checking += 1;
+    try {
+      const hash = await digest(algorithm, data);
+      if (delivered) checkedAfterDelivery += 1;
+      return hash;
+    } finally {
+      checking -= 1;
+    }
+  });
+  const { fetch: fromMemory, asked } = served(files, "https://example.com/data/pilot-001/", { [delayed]: ms });
+  const fetch = async (input: string | URL, init?: RequestInit) => {
+    const response = await fromMemory(input, init);
+    if (!String(input).endsWith(delayed)) return response;
+    const bytes = await response.arrayBuffer();
+    const wrapped = new Response(bytes, { status: response.status, headers: response.headers });
+    const arrayBuffer = wrapped.arrayBuffer.bind(wrapped);
+    wrapped.arrayBuffer = async () => {
+      const given = await arrayBuffer();
+      delivered = true;
+      return given;
+    };
+    return wrapped;
+  };
+  const landed = async () => {
+    try {
+      while (!delivered || checkedAfterDelivery === 0 || checking > 0) await flush();
+    } finally {
+      spy.mockRestore();
+    }
+    await settle();
+  };
+  return { fetch, asked, landed };
+}
+
 test("the speed is kept within its range, and sets the time a tick is shown for", async () => {
   const { rendered, read } = await mount(await open(package_v1()), { tick: 1 });
   await rendered.wait(tickIs(read, 1), "tick 1");
@@ -226,8 +288,8 @@ test("two providers over two sources on one page share nothing", async () => {
   expect(sources[0]).not.toBe(sources[1]);
   const a = await mount(sources[0], { tick: 0 });
   const b = await mount(sources[1], { tick: 2 });
-  await a.rendered.wait(tickIs(a.read, 0), "a at 0");
-  await b.rendered.wait(tickIs(b.read, 2), "b at 2");
+  await a.rendered.wait(() => tickIs(a.read, 0) && a.read().feed === 2, "a at 0, with its feed");
+  await b.rendered.wait(() => tickIs(b.read, 2) && b.read().feed === 3, "b at 2, with its feed");
   await a.rendered.click(button(a.rendered, "select 1"));
   await a.rendered.wait(() => a.read().selected === 1, "an agent selected in a");
   expect(b.read().selected).toBeNull();
@@ -297,7 +359,8 @@ test("an agent's file that cannot be read is said, and not taken for an absence"
   const files = package_v1();
   delete files["agents/0/chunk_000000_000002.json"];
   const { rendered, read } = await mount(await open(files), { tick: 0 }, 0);
-  await rendered.wait(() => read().detail === "failed", "the failure");
+  // Both are said together: which agents were asked for, and how the asking went
+  await rendered.wait(() => read().detail === "failed" && read().agents !== null, "the failure, and for whom");
   expect(read().agents).toEqual([0]);
   expect(read().problem).toMatch(/agents\/0\/chunk_000000_000002\.json/);
 });
@@ -360,7 +423,7 @@ test("a seek to the tick already shown, while playing, carries the play on", asy
 
 test("a seek made while an earlier one is still loading does not let the earlier one's tick show", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
-  const { fetch } = served(package_v1(), "https://example.com/data/pilot-001/", { "world/tick_000002.json": 500 });
+  const { fetch, landed } = withDelayedBody(package_v1(), "world/tick_000002.json", 500);
   const views: number[] = [];
   const source = await openReplaySource(PILOT, { fetch });
   const rendered = await renderForTest(
@@ -375,7 +438,7 @@ test("a seek made while an earlier one is still loading does not let the earlier
   await rendered.click(button(rendered, "to 0"));
   await rendered.wait(() => read().tick === 0 && read().feed === 2, "tick 0 again, at once");
   await advance(600);
-  await flush();
+  await landed();
   expect(read().tick).toBe(0);
   expect(views).not.toContain(2);
 });
@@ -401,8 +464,9 @@ test("a change of speed while a tick is loading does not show that tick twice", 
   await advance(100);
   await rendered.click(button(rendered, "twice"));
   await advance(300);
-  await rendered.wait(tickIs(read, 2), "tick 2");
+  await rendered.wait(() => tickIs(read, 2) && read().feed === 3, "tick 2, with its feed");
   await advance(2000);
+  await settle();
   expect(read().tick).toBe(2);
   expect(read().feed).toBe(3);
   expect(views.filter((t) => t === 2)).toHaveLength(1);
@@ -453,7 +517,7 @@ test("the inspector shows no other agent's record when the newly selected agent'
 
 test("a pause while the next tick is loading holds it", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
-  const { fetch } = served(package_v1(), "https://example.com/data/pilot-001/", { "world/tick_000001.json": 1500 });
+  const { fetch, landed } = withDelayedBody(package_v1(), "world/tick_000001.json", 1500);
   const source = await openReplaySource(PILOT, { fetch });
   const rendered = await renderForTest(
     <ReplayProvider source={source} initial={{ tick: 0, autoplay: true, speed: 1 }}>
@@ -467,8 +531,10 @@ test("a pause while the next tick is loading holds it", async () => {
   expect(read().tick).toBe(0);
   await rendered.click(button(rendered, "play"));
   await rendered.wait(() => read().playing === false, "paused");
-  await advance(1000);
-  await flush();
+  // Past the landing of the delayed file whenever it set out (at the tick's own seeking, or before,
+  // prefetched), its body read, and what that landing then does
+  await advance(3000);
+  await landed();
   expect(read().tick).toBe(0);
 });
 

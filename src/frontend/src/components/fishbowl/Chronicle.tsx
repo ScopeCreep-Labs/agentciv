@@ -9,6 +9,7 @@ import { useState } from "react";
 import { useSimulation } from "../../simulation/context";
 import type { MilestoneSchema } from "../../types";
 import { BusEventType } from "../../types";
+import { counted, named, sectionOf } from "./tickReport";
 
 // ---------------------------------------------------------------------------
 // Colours
@@ -273,9 +274,10 @@ export default function Chronicle() {
             .slice(0, 20)
             .map((tr, i) => {
               const d = tr.data;
-              const pop = (d.population as Record<string, number>) ?? {};
-              const comm = (d.communication as Record<string, number>) ?? {};
-              const struct = (d.structures as Record<string, number>) ?? {};
+              // Each figure as it was recorded: an object, or JSON text should it arrive so
+              const agents = counted(sectionOf(d.population).total);
+              const sent = counted(sectionOf(d.communication).messages_sent);
+              const held = counted(sectionOf(d.structures).total);
               return (
                 <div
                   key={`tr-${i}`}
@@ -288,9 +290,9 @@ export default function Chronicle() {
                 >
                   <div className="flex items-center justify-between">
                     <span>
-                      {pop.total ?? "?"} agents
-                      {(comm.messages_sent ?? 0) > 0 && ` · ${comm.messages_sent} messages`}
-                      {(struct.total ?? 0) > 0 && ` · ${struct.total} structures`}
+                      {agents === null ? "? agents" : named(agents, "agent", "agents")}
+                      {sent !== null && sent > 0 && ` · ${named(sent, "message", "messages")}`}
+                      {held !== null && held > 0 && ` · ${named(held, "structure", "structures")}`}
                     </span>
                     <span className="text-[10px]" style={{ color: C.inkMuted }}>
                       tick {tr.tick}

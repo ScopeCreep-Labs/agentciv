@@ -146,6 +146,9 @@ function loader(fetch: Fetch, packageUrl: URL, indexed?: IndexLookup) {
       const url = resolveFile(packageUrl, path);
       let response: Response;
       try {
+        // The browser's own rules for credentials stand: a request to another origin carries
+        // none, so a package there is public; on the page's own origin it sends what it sends
+        // for the page, so a host may keep a package behind a password
         response = await fetch(url, init);
       } catch {
         throw new ReplayLoadError("network", path, "it could not be fetched");

@@ -225,7 +225,9 @@ test("a source given is mounted once, and the page is told of the view once", as
   const views: { tick?: number | null }[] = [];
   const rendered = await mount(<ReplayViewer source={await open(package_v1())} initial={{ tick: 0 }} onViewChange={(v) => views.push(v)} />);
   await rendered.wait(() => tickShown(rendered.container) === "0", "tick 0 shown");
-  await rendered.flush();
+  // Told of it at least once; and, after a few turns in which the tick's world lands, still only once
+  await rendered.wait(() => views.some((v) => v.tick === 0), "the page told of tick 0");
+  for (let turns = 0; turns < 5; turns++) await rendered.flush();
   expect(views.filter((v) => v.tick === 0)).toHaveLength(1);
 });
 
@@ -322,4 +324,39 @@ test("a package whose preparation is still awaiting a file when the address chan
   } finally {
     await rendered.unmount();
   }
+});
+
+const tickReports = () => {
+  const files = package_v1();
+  // A section as the engine writes it, an object; and as JSON text, should one arrive so
+  files["events/tick_000001.json"] = [
+    {
+      type: "watcher_tick_report",
+      tick: 1,
+      agent_id: null,
+      data: { tick: 1, population: '{"total": 1}', structures: '{"total": 1}', communication: '{"messages_sent": 0}' },
+    },
+  ];
+  files["events/tick_000002.json"] = [
+    {
+      type: "watcher_tick_report",
+      tick: 2,
+      agent_id: null,
+      data: { tick: 2, population: { total: 2 }, structures: { total: 1 }, communication: { messages_sent: 1 } },
+    },
+  ];
+  return files;
+};
+
+test("a watcher's tick report is a line of its figures in the feed, read as the run wrote it", async () => {
+  const rendered = await mount(<ReplayViewer source={await open(tickReports())} initial={{ tick: 2 }} />);
+  await rendered.wait(() => rendered.text().includes("Tick report: 2 agents, 1 structure, 1 message"), "the report of tick 2, one line");
+  expect(rendered.text()).not.toContain("watcher_tick_report");
+});
+
+test("the chronicle lists each tick report by the figures it holds, as objects or as JSON text", async () => {
+  const rendered = await mount(<ReplayViewer source={await open(tickReports())} initial={{ tick: 2, panel: "chronicle" }} />);
+  await rendered.wait(() => rendered.text().includes("2 agents · 1 message · 1 structure"), "the reports of both ticks");
+  expect(rendered.text()).toMatch(/1 agent · 1 structure/);
+  expect(rendered.text()).not.toContain("? agents");
 });

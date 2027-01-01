@@ -60,6 +60,8 @@ const address = () => new URL(window.location.href).searchParams;
 const manifestReads = () => asked.filter((p) => p === "manifest.json").length;
 const panelText = (rendered: Rendered) => (rendered.container.querySelector('[data-testid="about-panel"]')?.textContent ?? "").replace(/\s+/g, " ");
 const openAbout = async (rendered: Rendered) => {
+  // The toolbar comes with the package: until it has opened, there is no About to press
+  await rendered.wait(() => button(rendered, "About") !== undefined, "the toolbar's About button");
   await rendered.click(button(rendered, "About"));
   await rendered.wait(() => rendered.container.querySelector('[data-testid="about-panel"]') !== null, "the about panel");
 };
@@ -396,4 +398,25 @@ test("the toolbar's panels and speed work as the layout's own do, and the speed 
   await rendered.wait(() => clipboard.length === 1, "the link copied");
   expect(clipboard[0]).toContain("&speed=4");
   expect(rendered.container.querySelector('[data-testid="tick-of-total"]')?.textContent).toBe("0 / 2");
+});
+
+test("a run with no commit before it is said so in words, not as a question mark", async () => {
+  const files = package_v1();
+  const manifest = files["manifest.json"] as { source: Record<string, unknown> };
+  files["manifest.json"] = {
+    ...manifest,
+    source: {
+      ...manifest.source,
+      commit_window: {
+        value: { before: null, after: "b7d52b1", during: [] },
+        source: "derived: the history of the repository at export, by commit time",
+      },
+    },
+  };
+  const rendered = await mountAt(`?replay=${encodeURIComponent(ADDRESS)}`, files);
+  await openAbout(rendered);
+  const text = panelText(rendered);
+  expect(text).toContain("the run was made before b7d52b1, with no earlier commit");
+  expect(text).not.toContain("between ?");
+  expect(text).not.toMatch(/\? and /);
 });

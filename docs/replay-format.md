@@ -72,7 +72,7 @@ had. `unavailable` lists every field of the last kind, with its reason.
 | `runtime` | `running_seconds`, `wall_seconds`, the segments | `run.log`: each segment from its first timestamped line to its last, closed by the log's own "Simulation ended" line (`ended: true`) or by a resume or the end of the file (`ended: false`). Without a log the wall comes from the events' timestamps, or without events from the first and the last snapshot, by the time each has, each end named by where its time is known from; where the last is written before the first by the times at hand, there is no wall to give, and it says so. The source says what was read, and, for a log of both kinds, how its days were placed |
 | `source` | `repository_url`, `upstream_url`, `engine_version`, `commit`, `commit_window` | supplied, or `pyproject.toml` at export; the run records neither the version nor the commit it ran with |
 | `models` | the provider, each backend's model and settings, which agents were assigned to which | `config.yaml`, without endpoints, key names and local paths |
-| `seed` | | never recorded: the engine has none |
+| `seed` | | supplied by the operator, as for a run a script made from a seed it knows; otherwise never recorded: the engine has none |
 | `config` | the engine's parameters | `config.yaml`, as written, without endpoints, key names and local paths, and any key that is not a parameter |
 | `config_keys_left_out` | the names of the keys of `config.yaml` that are not parameters of the simulation | |
 | `interventions` | what was done to the run by hand | resumes from `run.log`; the rest supplied, each `tick=N: what was done`; by tick, and at one tick what was recorded before what was supplied |

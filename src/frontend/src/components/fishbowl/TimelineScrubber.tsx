@@ -129,7 +129,7 @@ export default function TimelineScrubber() {
 
   return (
     <div
-      className="flex h-10 items-center gap-3 border-t px-4"
+      className="flex h-10 items-center gap-2 border-t px-3 sm:gap-3 sm:px-4"
       style={{ background: C.warmWhite, borderColor: C.border }}
     >
       {/* Play/Pause (replay mode only) */}
@@ -174,9 +174,9 @@ export default function TimelineScrubber() {
         </label>
       )}
 
-      {/* Tick 1 label */}
-      <span className="shrink-0 text-[10px] font-medium tabular-nums" style={{ color: C.inkMuted }}>
-        Tick 1
+      {/* The first tick's label: hidden on a narrow canvas, where the track needs the room to be scrubbed at all */}
+      <span className="hidden shrink-0 text-[10px] font-medium tabular-nums sm:inline" style={{ color: C.inkMuted }}>
+        Tick {MIN_TICK}
       </span>
 
       {/* Track */}
@@ -259,8 +259,8 @@ export default function TimelineScrubber() {
         )}
       </div>
 
-      {/* Current tick label */}
-      <span className="shrink-0 text-[10px] font-medium tabular-nums" style={{ color: C.inkMuted }}>
+      {/* The last tick's label: hidden on a narrow canvas, for the track */}
+      <span className="hidden shrink-0 text-[10px] font-medium tabular-nums sm:inline" style={{ color: C.inkMuted }}>
         Tick {latestTick}
       </span>
 

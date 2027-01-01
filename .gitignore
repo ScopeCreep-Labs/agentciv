@@ -21,6 +21,9 @@ data/*
 # dist-replay/ is the standalone viewer's build, made by `npm run build:replay`
 *.tsbuildinfo
 dist-replay/
+# examples/replay/ holds the viewer's build beside the article and the sample (npm run build:example)
+examples/replay/replay.html
+examples/replay/assets/
 
 # Node
 node_modules/

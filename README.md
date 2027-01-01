@@ -134,6 +134,10 @@ python3 scripts/export_replay.py --input data/<run> --output data/replay_package
 cd src/frontend
 npm run dev
 # Visit http://localhost:5173/fishbowl
+
+# Or build the replay viewer's own page over a package (docs/replay-viewer.md):
+# static files alone, deployable anywhere, with deep links and an embed
+npm run build:replay
 ```
 
 ### 5. Interview your agents
@@ -146,12 +150,21 @@ python3 scripts/interview_agents.py
 ### No API key? Try the test data
 
 ```bash
-# Generate synthetic replay data (free, no API needed)
+# Generate synthetic replay data (free, no API needed): a run a script wrote, in the
+# older layout the site's pages read
 python3 scripts/generate_test_replay.py
 
 cd src/frontend
 npm run dev
 # Visit http://localhost:5173/fishbowl
+
+# The same run as a package, and the replay viewer's own page with an article that
+# embeds it three times (examples/replay/README.md)
+python3 scripts/generate_test_replay.py --examples
+cd src/frontend
+npm run build:example
+npm run preview:example
+# Visit http://localhost:4174/article.html
 ```
 
 ---
@@ -248,6 +261,8 @@ The fishbowl is a full interactive viewer for any civilisation run:
 - **Timeline scrubber** with play/pause — jump to any tick in the civilisation's history
 
 The frontend is a React + TypeScript SPA. It works identically whether playing back recorded data or connected to a live simulation via WebSocket.
+
+The viewer also has a page of its own, apart from the site, that reads a replay package from static files alone: it says where a run came from and what was done to it along the way, every view has an address, and any view can be embedded in another page. `docs/replay-viewer.md` describes it; `examples/replay/` is it over a synthetic sample.
 
 ---
 

@@ -8,7 +8,7 @@
 
 import { act, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import WorldCanvas from "./WorldCanvas";
+import WorldCanvas, { keptOnScreen } from "./WorldCanvas";
 import { type FeedEvent, SimulationContext, type SimulationContextValue } from "../../simulation/context";
 import type { ReplayInfo } from "../../replay/manifest";
 import { type Rendered, renderForTest, type StubbedObservers, stubObservers } from "../../replay/renderForTest";
@@ -94,11 +94,45 @@ function valueOf(overrides: Partial<SimulationContextValue>): SimulationContextV
   } as SimulationContextValue;
 }
 
-async function mountMap(initial: Partial<SimulationContextValue>) {
+/** A 2D context that records what is asked of it and measures a character at five pixels: jsdom's canvas has none. */
+function recordingContext() {
+  const asked: { name: string; args: unknown[] }[] = [];
+  const context = new Proxy({} as Record<string, unknown>, {
+    get: (target, name: string) =>
+      name === "measureText"
+        ? (text: string) => ({ width: String(text).length * 5 })
+        : name in target
+          ? target[name]
+          : (...args: unknown[]) => (asked.push({ name, args }), context),
+    set: (target, name: string, value) => (target[name] = value, true),
+  });
+  return { asked, context: context as unknown as CanvasRenderingContext2D };
+}
+/** A broadcast by an agent, as the feed gives it. */
+const broadcast = (id: number, content: string): FeedEvent => ({
+  ...said(0),
+  agent_id: id,
+  data: { receiver_id: -1, content },
+  feedId: `rf-0-${id}`,
+});
+/** Where a bubble's text was drawn, once per text: its centre in world units. */
+function bubblesDrawn(asked: { name: string; args: unknown[] }[], ...texts: string[]) {
+  return [
+    ...new Map(
+      asked
+        .filter((call) => call.name === "fillText" && texts.includes(call.args[0] as string))
+        .map((call) => [call.args[0] as string, call.args.slice(1) as number[]]),
+    ).entries(),
+  ];
+}
+
+/** The map on a canvas `size` pixels square (400 by default), or `[wide, high]`, fed the context's value. */
+async function mountMap(initial: Partial<SimulationContextValue>, size: number | [number, number] = 400) {
   vi.useFakeTimers({ toFake: FRAMES });
   const observers = stubObservers();
-  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400);
-  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+  const [wide, high] = Array.isArray(size) ? size : [size, size];
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(wide);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(high);
   const frames = vi.spyOn(globalThis, "requestAnimationFrame");
   let set: (next: Partial<SimulationContextValue>) => void = () => undefined;
   function Host() {
@@ -370,4 +404,153 @@ test("in an embed the map shows no welcome hint, and a world file with fewer til
   await settle();
   expect(cut.container.querySelector('[data-testid="fishbowl-failed"]')).toBeNull();
   expect(cut.container.querySelector('[data-camera]')?.getAttribute("data-camera")).toContain('"zoom":3');
+});
+
+test("a thought bubble by the edge of a narrow canvas starts where it is drawn whole, and where it fits, where it was", () => {
+  // A canvas 320 pixels wide, showing the world from x = 0: four hundred units of it, at 0.8
+  const view = { zoom: 0.8, offset: 0, pixels: 320 };
+  // Centred on an agent thirty units from the left edge, a bubble 120 wide would start at -30: it starts two pixels in
+  expect(keptOnScreen(30, 120, view)).toBe(2.5);
+  // Centred where it fits, it is not moved
+  expect(keptOnScreen(200, 120, view)).toBe(140);
+  // By the right edge, its right side stops two pixels short of the canvas's
+  expect(keptOnScreen(390, 120, view)).toBe(277.5);
+  // Wider than all that is on screen: drawn from the left edge
+  expect(keptOnScreen(200, 500, view)).toBe(2.5);
+  // Panned forty pixels right: the world's left edge is now off screen at x = 50
+  const panned = { zoom: 0.8, offset: -40, pixels: 320 };
+  expect(keptOnScreen(70, 120, panned)).toBe(52.5);
+  expect(keptOnScreen(400, 120, panned)).toBe(277.5 + 50);
+});
+
+
+test("a thought bubble by either edge of a narrow canvas is drawn whole inside it, and under its agent where there is no room above", async () => {
+  const { asked, context } = recordingContext();
+  // Two agents in the canvas's top row, at its left and right, each with something to say
+  const left = "abcdefghijklmn";
+  const right = "opqrstuvwxyz";
+  const says = broadcast;
+  const { settle, map, pointer, change } = await mountMap({ worldState: { ...worldAt(0), agents: [agent(0), agent(3)] }, feedEvents: [] }, 320);
+  // The harness answers null for a context once for all, to keep jsdom quiet; this test gives one that records, after it
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  await settle();
+  // The map is dragged up until its top row lies at the canvas's top edge, where nothing fits above an agent
+  await pointer("pointerdown", 160, 200);
+  await pointer("pointermove", 160, 140);
+  await pointer("pointerup", 160, 140);
+  await change({ feedEvents: [says(0, left), says(3, right)] });
+  await settle();
+
+  const camera = JSON.parse(map().dataset.camera ?? "{}");
+  expect(camera.offsetY).toBeLessThan(15);
+  const placed = bubblesDrawn(asked, left, right);
+  expect(placed.map(([text]) => text).sort()).toEqual([left, right]);
+  for (const [text, [x, y]] of placed) {
+    // A bubble is its text and a padding of four pixels either side, drawn in world units under the camera's scale and shift
+    const box = text.length * 5 + 8 / camera.zoom;
+    // Ten pixels of type and the same padding, in world units
+    const boxHeight = 10 / camera.zoom + 8 / camera.zoom;
+    const from = (x - box / 2) * camera.zoom + camera.offsetX;
+    const to = (x + box / 2) * camera.zoom + camera.offsetX;
+    // Never nearer an edge than two pixels, and each of the two moved in from the edge it would have left
+    expect(from).toBeGreaterThanOrEqual(1.5);
+    expect(to).toBeLessThanOrEqual(318.5);
+    if (text === left) expect(from).toBeCloseTo(2, 0);
+    if (text === right) expect(to).toBeCloseTo(318, 0);
+    // No room above an agent whose centre is twelve units down the world and whose circle is nine across:
+    // the bubble is under it, its own top edge below the agent (a bubble merely pushed to the top margin
+    // would sit at twelve and a half)
+    expect(y - boxHeight / 2).toBeGreaterThan(12 + 9);
+  }
+});
+
+
+
+/**
+ * The map on a canvas of `size`, zoomed in to `zoomTo` at least, then panned until the agent's
+ * centre is drawn `agentAt` pixels down the canvas. (A bubble's gap and height are fixed in
+ * pixels; only the agent's circle grows with the zoom.)
+ */
+async function shortZoomedMap(size: [number, number], zoomTo: number, agentAt: number) {
+  const { rendered, settle, map, pointer, change } = await mountMap({ worldState: worldAt(0), feedEvents: [] }, size);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(recordingContext().context);
+  // The zoom buttons zoom about the canvas's centre, which jsdom's empty rectangle would put at the world's origin
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+    width: size[0],
+    height: size[1],
+    top: 0,
+    left: 0,
+    right: size[0],
+    bottom: size[1],
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  } as DOMRect);
+  await settle();
+  const cameraOf = () => JSON.parse(map().dataset.camera ?? "{}");
+  // Zoomed in, a press and a frame at a time (the camera is described by a frame)
+  const zoomIn = [...rendered.container.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "Zoom in") as HTMLButtonElement;
+  expect(cameraOf().zoom).toBeGreaterThan(0);
+  const presses = Math.ceil(Math.log(zoomTo / cameraOf().zoom) / Math.log(1.5));
+  for (let i = 0; i < presses; i++) {
+    await rendered.click(zoomIn);
+    await vi.advanceTimersByTimeAsync(50);
+  }
+  expect(cameraOf().zoom).toBeGreaterThanOrEqual(zoomTo);
+  expect(cameraOf().zoom).toBeLessThan(zoomTo * 1.5);
+  // Panned, a drag at a time, until the agent is where the case needs it
+  const agentY = () => 12 * cameraOf().zoom + cameraOf().offsetY;
+  for (let drags = 0; drags < 4 && Math.abs(agentY() - agentAt) > 1; drags++) {
+    const by = agentAt - agentY();
+    await pointer("pointerdown", 160, 80);
+    await pointer("pointermove", 160, 80 + by);
+    await pointer("pointerup", 160, 80 + by);
+  }
+  expect(Math.abs(agentY() - agentAt)).toBeLessThan(1);
+  return { settle, change, cameraOf, agentY };
+}
+
+test("a bubble with room neither above nor under its agent, the canvas too short for either, is kept whole at its top edge", async () => {
+  const { asked, context } = recordingContext();
+  const words = "abcdefghijklmn";
+  // The agent about the middle of a canvas 120 high, zoomed well in: with its circle, the gap and
+  // the bubble, some sixty-four pixels are needed above it, or under it, and there are sixty
+  const { settle, change, cameraOf } = await shortZoomedMap([320, 120], 4.5, 60);
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(context);
+  await change({ feedEvents: [broadcast(0, words)] });
+  await settle();
+
+  const camera = cameraOf();
+  const drawn = bubblesDrawn(asked, words);
+  expect(drawn.length).toBe(1);
+  const boxHeight = 18 / camera.zoom;
+  for (const [, [, y]] of drawn) {
+    const top = (y - boxHeight / 2) * camera.zoom + camera.offsetY;
+    const bottom = (y + boxHeight / 2) * camera.zoom + camera.offsetY;
+    // Whole, on the canvas's top edge: under the agent it would leave the bottom, so it is kept above, at the margin
+    expect(top).toBeCloseTo(2, 0);
+    expect(bottom).toBeLessThanOrEqual(118.5);
+  }
+});
+
+test("a bubble under an agent that is itself just off the top edge is not put there, cut: it is kept whole at the top edge", async () => {
+  const { asked, context } = recordingContext();
+  const words = "abcdefghijklmn";
+  // The agent's centre thirty-five pixels above a canvas 160 high: still drawn, and under it the
+  // bubble's top would be off the canvas too
+  const { settle, change, cameraOf } = await shortZoomedMap([320, 160], 2.5, -35);
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(context);
+  await change({ feedEvents: [broadcast(0, words)] });
+  await settle();
+
+  const camera = cameraOf();
+  const drawn = bubblesDrawn(asked, words);
+  expect(drawn.length).toBe(1);
+  const boxHeight = 18 / camera.zoom;
+  for (const [, [, y]] of drawn) {
+    const top = (y - boxHeight / 2) * camera.zoom + camera.offsetY;
+    const bottom = (y + boxHeight / 2) * camera.zoom + camera.offsetY;
+    expect(top).toBeCloseTo(2, 0);
+    expect(bottom).toBeLessThanOrEqual(158.5);
+  }
 });

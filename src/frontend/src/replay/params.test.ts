@@ -241,3 +241,15 @@ test("the iframe snippet names the replay and the view, and loads lazily", () =>
     '  title="T: the structure at [1, 2], tick 9"',
   );
 });
+
+test("a speed written in thousands of digits is no number, and is read as fast as a short one", () => {
+  const long = "1".repeat(60000);
+  const started = performance.now();
+
+  const { view, reports } = parseViewParams(`speed=${long}`);
+
+  const taken = performance.now() - started;
+  assert.equal(view.speed, 1);
+  assert.ok(reports[0].endsWith("is not a number; 1 is used."));
+  assert.ok(taken < 200, `read in ${Math.round(taken)} ms`);
+});

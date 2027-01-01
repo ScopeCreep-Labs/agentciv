@@ -10,6 +10,7 @@ import { useState, useRef, useEffect, useCallback, useId } from "react";
 import { useSimulation, type FeedEvent } from "../../simulation/context";
 import type { FeedFilter } from "../../replay/params";
 import { BusEventType } from "../../types";
+import { tickReportLine } from "./tickReport";
 
 // ---------------------------------------------------------------------------
 // Event categorisation
@@ -168,6 +169,9 @@ function formatEvent(ev: FeedEvent, whole = false): FeedLine {
         primary: `Milestone: ${(d.name as string) ?? ""}`,
         secondary: d.commentary as string | undefined,
       };
+    case BusEventType.WATCHER_TICK_REPORT:
+      // The watcher's figures for the tick, as it recorded them, in a line
+      return { primary: tickReportLine(d) };
 
     default:
       return { primary: `${agentPrefix}: ${ev.type}` };
@@ -271,8 +275,8 @@ export default function LiveFeed({ initialFilter = "all", onFilterChange }: Live
 
   return (
     <div className="flex h-full flex-col" style={{ background: "#FFFAF0" }}>
-      {/* Header + Filter toggles */}
-      <div className="flex items-center gap-1.5 border-b px-3 py-2" style={{ borderColor: "#E8E2D6" }}>
+      {/* Header + Filter toggles: the chips wrap onto another line where the panel is too narrow for one */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b px-3 py-2" style={{ borderColor: "#E8E2D6" }}>
         <span
           className="mr-2 text-xs font-semibold"
           style={{ color: "#2D2A24", fontFamily: "Lora, Georgia, serif" }}
@@ -293,7 +297,7 @@ export default function LiveFeed({ initialFilter = "all", onFilterChange }: Live
           <button
             key={cat}
             onClick={() => toggleFilter(cat)}
-            className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-all ${
+            className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium transition-all ${
               filters[cat]
                 ? `${CATEGORY_STYLES[cat].bg} ${CATEGORY_STYLES[cat].accent} ring-1 ring-current/20`
                 : "bg-transparent text-[#8C8578] opacity-50"

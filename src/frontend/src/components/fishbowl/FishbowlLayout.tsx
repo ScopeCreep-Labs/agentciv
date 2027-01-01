@@ -179,10 +179,10 @@ export default function FishbowlLayout({ initialFilter = "all", onFilterChange }
             </div>
           )}
 
-          {/* Mobile toggle button */}
+          {/* Panels toggle (top-right, over the zoom buttons): where the legend runs along the whole bottom edge */}
           <button
             onClick={() => setMobilePanel((p) => !p)}
-            className="absolute bottom-3 right-3 z-10 rounded-full px-3 py-1.5 text-xs font-semibold shadow-lg md:hidden"
+            className="absolute top-3 right-3 z-10 rounded-full px-3 py-1.5 text-xs font-semibold shadow-lg md:hidden"
             style={{
               background: C.sky,
               color: "#fff",
@@ -232,16 +232,16 @@ export default function FishbowlLayout({ initialFilter = "all", onFilterChange }
             <LiveFeed initialFilter={initialFilter} onFilterChange={onFilterChange} />
           </div>
 
-          {/* Tab bar */}
+          {/* Tab bar: one row that scrolls where the four do not fit, as a panel 280 wide does not hold them */}
           <div
-            className="flex border-y"
+            className="flex overflow-x-auto border-y [scrollbar-width:none]"
             style={{ borderColor: C.border }}
           >
             {tabs.map((tab) => (
               <button
                 key={tab.key}
                 onClick={() => setBottomTab(tab.key)}
-                className={`flex-1 px-3 py-1.5 text-xs font-medium transition-all ${
+                className={`min-w-max flex-1 whitespace-nowrap px-2 py-1.5 text-xs font-medium transition-all lg:px-3 ${
                   effectiveTab === tab.key
                     ? "font-semibold"
                     : "opacity-60 hover:opacity-90"
@@ -259,12 +259,12 @@ export default function FishbowlLayout({ initialFilter = "all", onFilterChange }
               >
                 {tab.label}
                 {tab.key === "inspector" && selectedAgentId != null && (
-                  <span className="ml-1 text-[10px] opacity-60">
+                  <span className="ml-1 hidden text-[10px] opacity-60 lg:inline">
                     #{selectedAgentId}
                   </span>
                 )}
                 {tab.key === "inspector" && selectedAgentId == null && selectedTile && (
-                  <span className="ml-1 text-[10px] opacity-60">
+                  <span className="ml-1 hidden text-[10px] opacity-60 lg:inline">
                     [{selectedTile.x}, {selectedTile.y}]
                   </span>
                 )}

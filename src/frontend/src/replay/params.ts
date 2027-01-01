@@ -63,8 +63,12 @@ function entries(search: string): [string, string][] {
 }
 
 const isInteger = (value: string): value is `${number}` => /^-?\d+$/.test(value);
-/** A speed as a decimal number written in digits, with its sign: not `0x10`, `1e1` or whitespace, which `Number` would take. */
-const isDecimal = (value: string): boolean => /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(value);
+/**
+ * A speed as a decimal number written in digits, with its sign: not `0x10`,
+ * `1e1` or whitespace, which `Number` would take. Longer than any speed is
+ * not read at all, so that a very long value costs nothing to refuse.
+ */
+const isDecimal = (value: string): boolean => value.length <= 16 && /^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(value);
 
 /** Read the view from a query string. What is wrong is replaced and reported, never crashed on. */
 export function parseViewParams(search: string, known?: Known): ParsedView {
