@@ -48,6 +48,18 @@ lists are in its own file, fetched when the agent is selected. The feed
 reads the tick's events; the chronicle panel reads the chronicle up to the
 tick; an agent's conversations are fetched when asked for.
 
+**The feed.** A tick's events are listed as recorded, each said in words
+with what it holds and never as its type's name, and a figure is shown as
+the engine recorded it (a wellbeing that fell from 1 to 0.995 says so). Two
+kinds are not listed as they stand. A structure taking its upkeep is
+recorded once per structure per tick, with no agent, and a long run has
+hundreds of a tick, all at its end: the feed carries one line per tick
+instead, counted from the tick's events and saying so, so that its two
+hundred lines keep what the agents did. The bookends of a tick and of an
+agent's turn are the engine's bookkeeping, and are left out where the feed
+is gathered. Nothing in the records is changed, and a counted line is a
+figure the viewer works out, labelled as such.
+
 **Tick truth.** Everything shown belongs to the tick selected. An agent,
 a structure, a rule, a recipe, a chronicle entry or a message is shown only
 from the tick it appears in: the files of the tick are the whole of the

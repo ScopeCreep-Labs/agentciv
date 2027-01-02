@@ -10,9 +10,10 @@ import { type ReactElement, useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ReplayViewer, type ReplayViewerProps } from "./ReplayViewer";
 import { open, package_v1, served } from "./fixtures";
-import { flush, renderForTest, stubObservers } from "./renderForTest";
+import { type Rendered, flush, renderForTest, stubObservers } from "./renderForTest";
 import { ViewBoundary } from "./Boundary";
 import { useSimulation } from "../simulation/context";
+import { BusEventType } from "../types";
 
 stubObservers();
 
@@ -23,6 +24,11 @@ afterEach(() => {
 
 const tickShown = (container: HTMLElement, within = "") =>
   container.querySelector(`${within} [aria-label="Timeline"]`)?.getAttribute("aria-valuenow");
+/** The feed's rows, the empty state ("Waiting for events..."), which is a child of the list too, left out. */
+const feedRows = (rendered: Rendered) =>
+  [...rendered.container.querySelectorAll("[data-testid='feed'] > div")]
+    .filter((row) => !row.textContent?.includes("Waiting for events"))
+    .map((row) => row.textContent?.replace(/\s+/g, " ").trim() ?? "");
 
 async function mount(element: ReactElement) {
   const rendered = await renderForTest(element);
@@ -359,4 +365,208 @@ test("the chronicle lists each tick report by the figures it holds, as objects o
   await rendered.wait(() => rendered.text().includes("2 agents · 1 message · 1 structure"), "the reports of both ticks");
   expect(rendered.text()).toMatch(/1 agent · 1 structure/);
   expect(rendered.text()).not.toContain("? agents");
+});
+
+
+test("the feed shows a tick's upkeep as one counted line after the tick's events, never one line per taking", async () => {
+  const files = package_v1();
+  files["events/tick_000002.json"] = [
+    { type: "reasoning_step", tick: 2, timestamp: 2, agent_id: 0, data: { response: "A first thought before the upkeep" } },
+    { type: "maintenance_consumed", tick: 2, timestamp: 2.1, agent_id: null, data: { structure_type: "shelter", resource_type: "material" } },
+    { type: "reasoning_step", tick: 2, timestamp: 2.2, agent_id: 0, data: { response: "A second thought, still before the last upkeep" } },
+    ...Array.from({ length: 6 }, (_, i) => ({ type: "maintenance_consumed", tick: 2, timestamp: 2.3, agent_id: null, data: { structure_type: "shelter", resource_type: i < 4 ? "material" : "food" } })),
+    // The tick's own bookend, which the feed hides: the line is placed by what the feed shows
+    { type: "tick_end", tick: 2, timestamp: 3, agent_id: null, data: { tick: 2 } },
+  ];
+  const rendered = await mount(<ReplayViewer source={await open(files)} initial={{ tick: 2 }} />);
+  await rendered.wait(() => rendered.text().includes("Upkeep taken by structures in tick 2: 7"), "the counted line");
+  const text = rendered.text();
+  expect(text).toContain("food ×2, material ×5 · counted from the tick's events");
+  expect(text).not.toContain("maintenance_consumed");
+  expect(text.match(/Upkeep taken by structures/g)).toHaveLength(1);
+  // Once, after the tick's last shown event, though the upkeep came between the thoughts too
+  expect(text.indexOf("A second thought, still before the last upkeep")).toBeLessThan(text.indexOf("Upkeep taken by structures in tick 2"));
+  await rendered.unmount();
+
+  // The filter is the page's to set, as its address says it
+  const reasoning = await mount(<ReplayViewer source={await open(files)} prepare={() => ({ initial: { tick: 2 }, filter: "reasoning" })} />);
+  await reasoning.wait(() => reasoning.text().includes("A second thought, still before the last upkeep"), "the thought under its filter");
+  expect(reasoning.text()).not.toContain("Upkeep taken by structures");
+  await reasoning.unmount();
+});
+
+test("the feed hides an agent's turn bookends, as it hides a tick's, and says a change of wellbeing in words", async () => {
+  const files = package_v1();
+  files["events/tick_000002.json"] = [
+    { type: "agentic_turn_start", tick: 2, timestamp: 2, agent_id: 0, data: { backend: "default", triggers: ["tick"] } },
+    { type: "reasoning_step", tick: 2, timestamp: 2, agent_id: 0, data: { response: "A thought between the bookends" } },
+    // As the engine records a decay: three decimals, 0.005 a tick, which a rounded line would flatten
+    { type: "wellbeing_changed", tick: 2, timestamp: 2, agent_id: 5, data: { old: 1.0, new: 0.995, cause: "decay" } },
+    { type: "wellbeing_changed", tick: 2, timestamp: 2, agent_id: 1, data: { old: 0.4, new: 0.62, cause: "interaction" } },
+    { type: "agentic_turn_end", tick: 2, timestamp: 2, agent_id: 0, data: { reason: "step_cap", steps: 4, actions_count: 4 } },
+  ];
+  const rendered = await mount(<ReplayViewer source={await open(files)} initial={{ tick: 2 }} />);
+  await rendered.wait(() => rendered.text().includes("A thought between the bookends"), "the thought");
+  const text = rendered.text();
+  expect(text).not.toContain("agentic_turn_start");
+  expect(text).not.toContain("agentic_turn_end");
+  expect(text).toContain("Agent 5's wellbeing fell from 1 to 0.995 (decay)");
+  expect(text).toContain("Agent 1's wellbeing rose from 0.4 to 0.62 (interaction)");
+  await rendered.unmount();
+});
+
+test("every event type the engine records is said in words in the feed: none is shown as its type's name", async () => {
+  const hidden = new Set(["tick_start", "tick_end", "agentic_turn_start", "agentic_turn_end", "maintenance_consumed"]);
+  // One event of each type, with the fields the engine writes where the line would read them
+  const sample: Record<string, Record<string, unknown>> = {
+    reasoning_step: { response: "A thought" },
+    action_taken: { action: "read_marker", reasoning: "A marker was here" },
+    observation: { observation: "You are at (1, 1)." },
+    message_sent: { receiver_id: 1, content: "Hello there" },
+    message_received: { sender_id: 0, content: "Hello there" },
+    goal_set: { goal: "Build a shelter" },
+    goal_completed: { goal: "Build a shelter" },
+    plan_updated: { plan: ["gather", "build"] },
+    agent_named: { name: "Roof" },
+    structure_built: { position: { x: 1, y: 1 }, structure_type: "shelter", custom_name: null, custom_description: null },
+    // As the engine writes these two: a composition that failed names what it tried; a structure
+    // decay was the end of names who built it, and has no health left to give
+    structure_decayed: { position: { x: 1, y: 1 }, structure_type: "shelter", builder_id: 3 },
+    structure_discovered: { position: { x: 1, y: 1 }, structure_type: "shelter" },
+    composition_discovered: { output_name: "brick", description: "Clay and fire" },
+    composition_failed: { inputs: ["clay", "water"] },
+    innovation_succeeded: { name: "kiln", description: "A hot house" },
+    innovation_failed: { description: "It collapsed" },
+    specialisation_gained: { activity: "gathering", count: 12 },
+    resource_stored: { resource_type: "material", position: { x: 4, y: 0 } },
+    resource_consumed: { resource_type: "water" },
+    resource_given: { resource_type: "material", target_agent_id: 2 },
+    marker_read: { position: { x: 14, y: 0 } },
+    structure_repaired: { structure_type: "marker", custom_name: null, position: { x: 14, y: 0 }, health: 1.0 },
+    rule_proposed: { rule_id: 0, text: "Share what you gather" },
+    rule_accepted: { rule_id: 0, adoption_rate: 0.6 },
+    rule_established: { rule_id: 0, text: "Share what you gather", adoption_rate: 0.6 },
+    wellbeing_changed: { old: 1.0, new: 0.995, cause: "decay" },
+    environmental_shift: { severity: "drought" },
+    needs_critical: { need: "food", level: 0.286 },
+    agent_arrived: { position: { x: 13, y: 7 } },
+    agent_gathered: { resource_type: "food", amount: 1 },
+    agent_moved: { to: { x: 2, y: 1 } },
+    crowding_effect: { tile: { x: 1, y: 1 }, factor: 0.8 },
+    degradation_changed: { old: 0.1, new: 0.2 },
+    deterministic_action: { action: "wait", reasoning: "Nothing left to do" },
+    watcher_tick_report: { tick: 2, population: { total: 2 }, structures: { total: 1 }, communication: { messages_sent: 1 } },
+    watcher_narrative: { text: "[Tick 2] Two agents met.", source: "chronicler" },
+    watcher_milestone: { name: "First words", commentary: "Two met.", tick: 2 },
+  };
+  // What each line says for its sample: the words, and every figure and place the record holds
+  const said: Record<string, string> = {
+    reasoning_step: "Agent 1: A thought",
+    action_taken: "Agent 1: read marker",
+    observation: "Agent 1 observed: You are at (1, 1).",
+    message_sent: "Agent 1 → Agent 1: Hello there",
+    message_received: "Agent 1 received message",
+    goal_set: "Agent 1 set goal: Build a shelter",
+    goal_completed: "Agent 1 completed goal: Build a shelter",
+    plan_updated: "Agent 1 updated plan",
+    agent_named: "Agent 1 gave itself the name Roof",
+    structure_built: "Agent 1 built shelter",
+    structure_decayed: "A shelter at (1, 1) built by Agent 3 was lost to decay",
+    structure_discovered: "A shelter was discovered at (1, 1)",
+    composition_discovered: "Agent 1 discovered composition: brick",
+    composition_failed: "Agent 1: a composition from clay and water failed",
+    innovation_succeeded: "Agent 1 innovated: kiln",
+    innovation_failed: "Agent 1 innovation attempt failed",
+    specialisation_gained: "Agent 1 specialised in gathering",
+    resource_stored: "Agent 1 stored material at (4, 0)",
+    resource_consumed: "Agent 1 consumed water",
+    resource_given: "Agent 1 gave material to Agent 2",
+    marker_read: "Agent 1 read a marker at (14, 0)",
+    structure_repaired: "Agent 1 repaired marker at (14, 0), health 1",
+    rule_proposed: "Agent 1 proposed rule 0: Share what you gather",
+    rule_accepted: "Agent 1 accepted rule 0 (adoption rate 0.6)",
+    rule_established: "Rule 0 established (adoption rate 0.6): Share what you gather",
+    wellbeing_changed: "Agent 1's wellbeing fell from 1 to 0.995 (decay)",
+    environmental_shift: "An environmental shift (drought)",
+    needs_critical: "Agent 1's food is critical (0.286)",
+    agent_arrived: "Agent 1 arrived at (13, 7)",
+    agent_gathered: "Agent 1 gathered food 1",
+    agent_moved: "Agent 1 moved to (2, 1)",
+    crowding_effect: "Crowding at (1, 1) (×0.8)",
+    degradation_changed: "Agent 1's degradation changed from 0.1 to 0.2",
+    deterministic_action: "Agent 1: wait, by the engine",
+    watcher_tick_report: "Tick report: 2 agents, 1 structure, 1 message",
+    watcher_narrative: "[Tick 2] Two agents met.",
+    watcher_milestone: "Milestone: First words",
+  };
+  // Every type the frontend names, and every type a run has been seen to write: their union
+  const types = [...new Set([...Object.values(BusEventType), ...Object.keys(sample)])].filter((type) => !hidden.has(type));
+  expect(Object.keys(sample).sort()).toEqual([...types].sort());
+  expect(Object.keys(said).sort()).toEqual([...types].sort());
+  const files = package_v1();
+  files["events/tick_000002.json"] = types.map((type, i) => ({ type, tick: 2, timestamp: 2 + i / 100, agent_id: 1, data: sample[type] }));
+  const rendered = await mount(<ReplayViewer source={await open(files)} initial={{ tick: 2 }} />);
+  await rendered.wait(() => rendered.text().includes("A thought"), "the feed");
+  const rows = feedRows(rendered);
+  expect(rows.length).toBeGreaterThan(types.length - 6);
+  const raw = types.filter((type) => rows.some((row) => new RegExp(`: ${type}\\b`).test(row)));
+  expect(raw).toEqual([]);
+  // Each said with what it holds; a type missing its words, or dropping a figure or a place, is named
+  const unsaid = types.filter((type) => !rows.some((row) => row.includes(said[type])));
+  expect(unsaid).toEqual([]);
+  await rendered.unmount();
+
+  // The settlement's doings are building events: under that filter they show, and not under reasoning
+  const building = ["structure_repaired", "resource_given", "marker_read", "rule_proposed", "rule_accepted", "rule_established", "resource_stored", "resource_consumed", "structure_decayed"];
+  const under = async (filter: "building" | "reasoning") => {
+    const shown = await mount(<ReplayViewer source={await open(files)} prepare={() => ({ initial: { tick: 2 }, filter })} />);
+    await shown.wait(() => feedRows(shown).length > 0, "the feed's rows under its filter");
+    const text = shown.text();
+    await shown.unmount();
+    return text;
+  };
+  const built = await under("building");
+  const thought = await under("reasoning");
+  for (const type of building) {
+    expect(built).toContain(said[type]);
+    expect(thought).not.toContain(said[type]);
+  }
+});
+
+test("a rule's text, cut short in the feed as a thought is, opens whole as recorded", async () => {
+  const files = package_v1();
+  const text = "Rule " + "Share what you gather with whoever has none. ".repeat(8);
+  files["events/tick_000002.json"] = [{ type: "rule_proposed", tick: 2, timestamp: 2, agent_id: 1, data: { rule_id: 0, text } }];
+  const rendered = await mount(<ReplayViewer source={await open(files)} initial={{ tick: 2 }} />);
+  await rendered.wait(() => rendered.text().includes("proposed rule 0: Rule Share"), "the rule, cut short");
+  expect(rendered.text()).not.toContain(text);
+  const row = [...rendered.container.querySelectorAll("[data-testid='feed'] > div")].find((r) => r.textContent?.includes("proposed rule 0")) as HTMLElement;
+  await rendered.click([...row.querySelectorAll("button")].find((b) => b.textContent === "Show whole") as Element);
+  expect(rendered.text()).toContain(`proposed rule 0: ${text}`);
+  await rendered.click([...row.querySelectorAll("button")].find((b) => b.textContent === "Show less") as Element);
+  expect(rendered.text()).not.toContain(text);
+  await rendered.unmount();
+});
+
+test("the upkeep line follows the last event the feed shows, not the last it holds, when a filter hides that one", async () => {
+  const files = package_v1();
+  files["events/tick_000002.json"] = [
+    { type: "reasoning_step", tick: 2, timestamp: 2, agent_id: 0, data: { response: "The thought before the upkeep" } },
+    ...Array.from({ length: 3 }, () => ({ type: "maintenance_consumed", tick: 2, timestamp: 2.1, agent_id: null, data: { resource_type: "food" } })),
+    { type: "message_sent", tick: 2, timestamp: 2.2, agent_id: 0, data: { receiver_id: -1, content: "The last event, which a filter will hide" } },
+  ];
+  const rendered = await mount(<ReplayViewer source={await open(files)} initial={{ tick: 2 }} />);
+  await rendered.wait(() => rendered.text().includes("The last event, which a filter will hide"), "the whole feed");
+  // Conversations off: the message goes, and the line is placed after the thought, the last event shown
+  // The feed's own chip, not a tab of the inspector that shares the word
+  await rendered.click(
+    [...rendered.container.querySelectorAll("button.rounded-full")].find((b) => b.textContent === "Conversations") as Element,
+  );
+  // The spotlight shows the message whatever the feed's filter: the feed's rows are what is asked
+  await rendered.wait(() => feedRows(rendered).every((row) => !row.includes("The last event, which a filter will hide")), "the message gone from the feed");
+  const rows = feedRows(rendered);
+  expect(rows.filter((row) => row.includes("Upkeep taken by structures in tick 2: 3"))).toHaveLength(1);
+  expect(rows[rows.length - 1]).toContain("Upkeep taken by structures in tick 2: 3");
+  expect(rows[rows.length - 2]).toContain("The thought before the upkeep");
+  await rendered.unmount();
 });

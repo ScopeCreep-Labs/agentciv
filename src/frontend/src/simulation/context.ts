@@ -11,6 +11,7 @@
  */
 
 import { createContext, useContext } from "react";
+import type { Upkeep } from "./upkeep";
 import type {
   AgentDetailResponse,
   BusEventSchema,
@@ -65,6 +66,12 @@ export interface SimulationContextValue {
   goLive: () => void;
   connectionStatus: ConnectionStatus;
   feedEvents: FeedEvent[];
+  /**
+   * Structures' upkeep per tick in the feed, counted from the upkeep events
+   * the feed does not list one by one (`simulation/upkeep.ts`): a figure the
+   * viewer works out, never a record.
+   */
+  upkeep: Upkeep[];
   /** Milliseconds between ticks — used by animation system. */
   tickInterval: number;
   /** The replay's speed in ticks a second, whether it is playing, and the toggle; undefined live. */

@@ -19,6 +19,7 @@ import type {
   WorldStateResponse,
 } from "../types";
 import { type FeedEvent, SimulationContext, type SimulationContextValue, feedEventOf } from "../simulation/context";
+import { foldFeed, type Upkeep, UPKEEP_LINES } from "../simulation/upkeep";
 import { type FeedFilter, type Panel, SPEED_RANGE } from "../replay/params";
 import type { BottomPanel } from "../simulation/context";
 import { type RawChronicleEntry, type RawWorld, ReplayLoadError } from "../replay/manifest";
@@ -81,6 +82,8 @@ export function ReplayProvider({ source, initial = {}, onViewChange, children }:
     structure: initial.structure ?? null,
   });
   const [feedEvents, setFeedEvents] = useState<FeedEvent[]>([]);
+  // Structures' upkeep per tick, counted from the events the feed does not list
+  const [upkeep, setUpkeep] = useState<Upkeep[]>([]);
   const [playing, setPlaying] = useState(initial.autoplay ?? false);
   // Read when a tick lands, not when the timer was armed: a pause during a load holds it
   const playingRef = useRef(playing);
@@ -188,9 +191,12 @@ export function ReplayProvider({ source, initial = {}, onViewChange, children }:
         if (seq !== seekSeqRef.current) return;
         show(ws);
         source.prefetch(target + 1);
-        const events = await eventsUpTo(target);
+        // Upkeep is counted per tick and the bookends left out: the feed's lines are all to be read
+        const { kept, upkeep: taken } = foldFeed(await eventsUpTo(target));
         if (seq !== seekSeqRef.current) return;
-        setFeedEvents(events.slice(-MAX_FEED));
+        const shown = kept.slice(-MAX_FEED);
+        setFeedEvents(shown);
+        setUpkeep(taken.filter((line) => shown.some((ev) => ev.tick === line.tick)));
       } catch (error) {
         // A tick that cannot be read leaves the view where it is, stops the play, and says so
         if (seq === seekSeqRef.current) {
@@ -227,9 +233,13 @@ export function ReplayProvider({ source, initial = {}, onViewChange, children }:
           if (!playingRef.current || seq !== seekSeqRef.current || currentTickRef.current !== next - 1) return;
           show(ws);
           source.prefetch(next + 1);
-          const events = await eventsOf(next);
+          const { kept, upkeep: taken } = foldFeed(await eventsOf(next));
           if (seq !== seekSeqRef.current) return;
-          if (events.length > 0) setFeedEvents((prev) => [...prev, ...events].slice(-MAX_FEED));
+          if (kept.length > 0 || taken.length > 0) {
+            setFeedEvents((prev) => [...prev, ...kept].slice(-MAX_FEED));
+            // The tick's line, in place of any older line for the tick; no more lines than a feed can show
+            setUpkeep((prev) => [...prev.filter((line) => line.tick !== next), ...taken].slice(-UPKEEP_LINES));
+          }
         } catch (error) {
           // A tick that cannot be read stops the play, and says so
           if (seq === seekSeqRef.current) {
@@ -362,6 +372,7 @@ export function ReplayProvider({ source, initial = {}, onViewChange, children }:
     goLive,
     connectionStatus: "connected", // always "connected" in replay
     feedEvents,
+    upkeep,
     tickInterval: 1000 / speed,
     speed,
     setSpeed,

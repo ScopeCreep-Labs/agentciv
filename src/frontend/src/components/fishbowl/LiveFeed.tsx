@@ -11,6 +11,7 @@ import { useSimulation, type FeedEvent } from "../../simulation/context";
 import type { FeedFilter } from "../../replay/params";
 import { BusEventType } from "../../types";
 import { tickReportLine } from "./tickReport";
+import type { Upkeep } from "../../simulation/upkeep";
 
 // ---------------------------------------------------------------------------
 // Event categorisation
@@ -46,6 +47,13 @@ function categorise(type: string): EventCategory {
     case BusEventType.SPECIALISATION_GAINED:
     case BusEventType.RESOURCE_STORED:
     case BusEventType.RESOURCE_CONSUMED:
+    case BusEventType.RESOURCE_GIVEN:
+    case BusEventType.MARKER_READ:
+    case BusEventType.STRUCTURE_REPAIRED:
+    case BusEventType.STRUCTURE_DECAYED:
+    case BusEventType.RULE_PROPOSED:
+    case BusEventType.RULE_ACCEPTED:
+    case BusEventType.RULE_ESTABLISHED:
       return "building";
 
     case BusEventType.WATCHER_NARRATIVE:
@@ -88,11 +96,28 @@ const CATEGORY_STYLES: Record<
 // Format event into display text
 // ---------------------------------------------------------------------------
 
-/** An event as a line or two of the feed; `cut` says a thought or message was cut short, and `whole` asks for all of it. */
+/** A place as the engine records it: `at (x, y)`, or nothing where the record holds none. */
+const atPosition = (position: unknown): string => {
+  const place = position as { x?: unknown; y?: unknown } | undefined;
+  return place && typeof place.x === "number" && typeof place.y === "number" ? ` at (${place.x}, ${place.y})` : "";
+};
+/** A resource as it is named, or a plain word where the record holds none. */
+const resourceOf = (value: unknown): string => (typeof value === "string" && value ? value : "a resource");
+/** A structure as it is named: its own name if it was given one, else its kind. */
+const structureOf = (kind: unknown, name: unknown): string =>
+  typeof name === "string" && name ? name : typeof kind === "string" && kind ? kind : "structure";
+
+/** An event as a line or two of the feed; `cut` says a thought, a message or a rule was cut short, and `whole` asks for all of it. */
 export interface FeedLine {
   primary: string;
   secondary?: string;
   cut?: boolean;
+}
+
+/** A recorded text cut to what the feed shows at first, or whole; `cut` says it was cut. */
+function wholeText(text: string, whole: boolean): { shown: string; cut: boolean } {
+  const cut = text.length > THOUGHT_CHARS;
+  return { cut, shown: cut && !whole ? text.slice(0, THOUGHT_CHARS - 3) + "..." : text };
 }
 
 function formatEvent(ev: FeedEvent, whole = false): FeedLine {
@@ -122,7 +147,8 @@ function formatEvent(ev: FeedEvent, whole = false): FeedLine {
       return { primary: `${agentPrefix} gave itself the name ${d.name as string ?? ""}` };
     case BusEventType.ACTION_TAKEN:
       return {
-        primary: `${agentPrefix}: ${(d.action as string) ?? (d.action_type as string) ?? "acted"}`,
+        // The action as the engine names it, with its words parted: "read marker", not "read_marker"
+        primary: `${agentPrefix}: ${String((d.action as string) ?? (d.action_type as string) ?? "acted").replace(/_/g, " ")}`,
         secondary: d.reasoning as string | undefined,
       };
     case BusEventType.OBSERVATION:
@@ -162,6 +188,17 @@ function formatEvent(ev: FeedEvent, whole = false): FeedLine {
         primary: `${agentPrefix} specialised in ${(d.activity as string) ?? "an activity"}`,
       };
 
+    case BusEventType.WELLBEING_CHANGED: {
+      // As the engine records it, to the decimal it records: the wellbeing before and after,
+      // and what moved it. A figure rounded here would read "fell from 0.5 to 0.5" four hundred
+      // times in a run, a decay of 0.005 a tick
+      const moved =
+        typeof d.old === "number" && typeof d.new === "number"
+          ? `${agentPrefix}'s wellbeing ${d.new > d.old ? "rose" : d.new < d.old ? "fell" : "held"} from ${d.old} to ${d.new}`
+          : `${agentPrefix}'s wellbeing changed`;
+      // The compact line has one line only: the cause goes into it
+      return { primary: typeof d.cause === "string" ? `${moved} (${d.cause})` : moved };
+    }
     case BusEventType.WATCHER_NARRATIVE:
       return { primary: (d.text as string) ?? (d.narrative as string) ?? "" };
     case BusEventType.WATCHER_MILESTONE:
@@ -172,6 +209,82 @@ function formatEvent(ev: FeedEvent, whole = false): FeedLine {
     case BusEventType.WATCHER_TICK_REPORT:
       // The watcher's figures for the tick, as it recorded them, in a line
       return { primary: tickReportLine(d) };
+
+    // --- The rest of what a run records, each said with what it holds: never its type's name ---
+    case BusEventType.RESOURCE_STORED:
+      return { primary: `${agentPrefix} stored ${resourceOf(d.resource_type)}${atPosition(d.position)}` };
+    case BusEventType.RESOURCE_CONSUMED:
+      return { primary: `${agentPrefix} consumed ${resourceOf(d.resource_type)}` };
+    case BusEventType.RESOURCE_GIVEN:
+      return {
+        primary: `${agentPrefix} gave ${resourceOf(d.resource_type)} to ${
+          typeof d.target_agent_id === "number" ? `Agent ${d.target_agent_id}` : "another agent"
+        }`,
+      };
+    case BusEventType.MARKER_READ:
+      return { primary: `${agentPrefix} read a marker${atPosition(d.position)}` };
+    case BusEventType.STRUCTURE_REPAIRED:
+      return {
+        primary: `${agentPrefix} repaired ${structureOf(d.structure_type, d.custom_name)}${atPosition(d.position)}${
+          typeof d.health === "number" ? `, health ${d.health}` : ""
+        }`,
+      };
+    case BusEventType.STRUCTURE_DECAYED:
+      // The engine's event is for a structure that decay was the end of
+      return {
+        primary: `A ${structureOf(d.structure_type, d.custom_name)}${atPosition(d.position)}${
+          typeof d.builder_id === "number" ? ` built by Agent ${d.builder_id}` : ""
+        } was lost to decay`,
+      };
+    case BusEventType.STRUCTURE_DISCOVERED:
+      return { primary: `A ${structureOf(d.structure_type, d.custom_name)} was discovered${atPosition(d.position)}` };
+    case BusEventType.COMPOSITION_FAILED:
+      return {
+        primary: `${agentPrefix}: a composition${
+          Array.isArray(d.inputs) && d.inputs.length > 0 ? ` from ${d.inputs.filter((x) => typeof x === "string").join(" and ")}` : ""
+        } failed`,
+      };
+    case BusEventType.RULE_PROPOSED:
+    case BusEventType.RULE_ESTABLISHED: {
+      const text = wholeText(String(d.text ?? ""), whole);
+      const head =
+        ev.type === BusEventType.RULE_ESTABLISHED ? `Rule ${d.rule_id} established` : `${agentPrefix} proposed rule ${d.rule_id}`;
+      return {
+        primary: `${head}${typeof d.adoption_rate === "number" ? ` (adoption rate ${d.adoption_rate})` : ""}: ${text.shown}`,
+        cut: text.cut,
+      };
+    }
+    case BusEventType.RULE_ACCEPTED:
+      return {
+        primary: `${agentPrefix} accepted rule ${d.rule_id}${typeof d.adoption_rate === "number" ? ` (adoption rate ${d.adoption_rate})` : ""}`,
+      };
+    case BusEventType.ENVIRONMENTAL_SHIFT:
+      return { primary: `An environmental shift${typeof d.severity === "string" ? ` (${d.severity})` : ""}` };
+    case BusEventType.NEEDS_CRITICAL:
+      return {
+        primary: `${agentPrefix}'s ${typeof d.need === "string" ? d.need : "need"} is critical${
+          typeof d.level === "number" ? ` (${d.level})` : ""
+        }`,
+      };
+    case BusEventType.AGENT_ARRIVED:
+      return { primary: `${agentPrefix} arrived${atPosition(d.position)}` };
+    case BusEventType.AGENT_GATHERED:
+      return { primary: `${agentPrefix} gathered ${resourceOf(d.resource_type)}${typeof d.amount === "number" ? ` ${d.amount}` : ""}` };
+    case BusEventType.AGENT_MOVED: {
+      const to = d.to as { x?: unknown; y?: unknown } | undefined;
+      return { primary: `${agentPrefix} moved${to && typeof to.x === "number" && typeof to.y === "number" ? ` to (${to.x}, ${to.y})` : ""}` };
+    }
+    case BusEventType.CROWDING_EFFECT:
+      return { primary: `Crowding${atPosition(d.tile ?? d.position)}${typeof d.factor === "number" ? ` (×${d.factor})` : ""}` };
+    case BusEventType.DEGRADATION_CHANGED:
+      return {
+        primary:
+          typeof d.old === "number" && typeof d.new === "number"
+            ? `${agentPrefix}'s degradation changed from ${d.old} to ${d.new}`
+            : `${agentPrefix}'s degradation changed`,
+      };
+    case BusEventType.DETERMINISTIC_ACTION:
+      return { primary: `${agentPrefix}: ${String(d.action ?? "acted")}, by the engine` };
 
     default:
       return { primary: `${agentPrefix}: ${ev.type}` };
@@ -201,13 +314,43 @@ export function filterOf(filters: Filters): FeedFilter | null {
   return on.length === 1 ? on[0] : null;
 }
 
+/** A tick's upkeep, counted: what structures took, in one line where the events would be hundreds. */
+function UpkeepLine({ upkeep }: { upkeep: Upkeep }) {
+  // By their names, as the replay counts them, so that a line reads the same from either provider
+  const parts = Object.entries(upkeep.byResource)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([resource, count]) => `${resource} ×${count}`);
+  return (
+    <div
+      className="mb-1.5 flex items-start gap-1.5 rounded-lg px-2.5 py-1.5 text-xs leading-relaxed"
+      style={{ background: CATEGORY_STYLES.building.bg }}
+      data-testid="upkeep-line"
+    >
+      <span className="mt-0.5 shrink-0 text-[10px]" style={{ color: CATEGORY_STYLES.building.accent }} aria-hidden="true">
+        {CATEGORY_STYLES.building.icon}
+      </span>
+      {/* A figure the viewer counted, not an event: its tick is named, and so is how it was made */}
+      <span className="min-w-0 flex-1" style={{ color: "#5C5648" }}>
+        Upkeep taken by structures in tick {upkeep.tick}: {upkeep.takings}
+        {parts.length > 0 && ` · ${parts.join(", ")}`} · {"counted from the tick's events"}
+      </span>
+      <span className="shrink-0 text-[10px]" style={{ color: "#BBA88D" }}>
+        t{upkeep.tick}
+      </span>
+    </div>
+  );
+}
+
+/** One line of the feed: an event as recorded, or a tick's upkeep as counted. */
+type Line = { key: string; event: FeedEvent } | { key: string; upkeep: Upkeep };
+
 export interface LiveFeedProps {
   initialFilter?: FeedFilter;
   onFilterChange?: (filter: FeedFilter | null) => void;
 }
 
 export default function LiveFeed({ initialFilter = "all", onFilterChange }: LiveFeedProps) {
-  const { feedEvents, selectAgent } = useSimulation();
+  const { feedEvents, upkeep, selectAgent } = useSimulation();
 
   // The entries opened whole, by event; one gone from the feed is forgotten
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -261,12 +404,19 @@ export default function LiveFeed({ initialFilter = "all", onFilterChange }: Live
     onFilterChange?.(filterOf(next));
   };
 
-  // Filter events (hide tick_start/tick_end — they're infrastructure, not interesting)
+  // Filter events (hide tick_start/tick_end and an agent's turn bookends — infrastructure, not interesting)
   const filtered = feedEvents.filter((ev) => {
     if (ev.type === BusEventType.TICK_START || ev.type === BusEventType.TICK_END ||
-        ev.type === "TICK_START" || ev.type === "TICK_END") return false;
+        ev.type === "TICK_START" || ev.type === "TICK_END" ||
+        ev.type === BusEventType.AGENTIC_TURN_START || ev.type === BusEventType.AGENTIC_TURN_END) return false;
     const cat = categorise(ev.type);
     return filters[cat];
+  });
+
+  // Structures' upkeep, counted per tick: one line after the last event shown of each tick that had any
+  const lines: Line[] = filtered.flatMap((ev, i) => {
+    const taken = filtered[i + 1]?.tick !== ev.tick && filters.building ? upkeep.find((line) => line.tick === ev.tick) : undefined;
+    return taken ? [{ key: ev.feedId, event: ev }, { key: `upkeep-${ev.tick}`, upkeep: taken }] : [{ key: ev.feedId, event: ev }];
   });
 
   const handleAgentClick = (agentId: number) => {
@@ -313,13 +463,16 @@ export default function LiveFeed({ initialFilter = "all", onFilterChange }: Live
         ref={scrollRef}
         onScroll={handleScroll}
         className="flex-1 overflow-y-auto px-3 py-2"
+        data-testid="feed"
       >
         {filtered.length === 0 && (
           <div className="py-8 text-center text-sm" style={{ color: "#8C8578" }}>
             Waiting for events...
           </div>
         )}
-        {filtered.map((ev) => {
+        {lines.map((line) => {
+          if ("upkeep" in line) return <UpkeepLine key={line.key} upkeep={line.upkeep} />;
+          const ev = line.event;
           const cat = categorise(ev.type);
           const style = CATEGORY_STYLES[cat];
           const isWhole = open.has(ev.feedId);

@@ -59,6 +59,7 @@ function Probe({ load }: { load?: number }) {
           selected: c.selectedAgentId,
           tile: c.selectedTile,
           feed: c.feedEvents.length,
+          upkeep: c.upkeep,
           playing: c.playing,
           speed: c.speed,
           problem: c.problem?.message ?? null,
@@ -127,6 +128,7 @@ test("the tick shown first is the one asked for, with its own agents, structures
     selected: null,
     tile: null,
     feed: 2,
+    upkeep: [],
     playing: false,
     speed: 1,
     problem: null,
@@ -262,7 +264,9 @@ function withDelayedBody(files: Files, delayed: string, ms: number) {
   };
   const landed = async () => {
     try {
-      while (!delivered || checkedAfterDelivery === 0 || checking > 0) await flush();
+      // The bytes delivered, a check completed since, and none still being worked out; or, where
+      // no check is made at all, enough turns to be sure none will be
+      for (let turns = 0; (!delivered || checkedAfterDelivery === 0 || checking > 0) && turns < 500; turns++) await flush();
     } finally {
       spy.mockRestore();
     }
@@ -475,7 +479,7 @@ test("a change of speed while a tick is loading does not show that tick twice", 
 test("a seek made while the play is still gathering a tick's events does not mix them into the feed", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   // The next tick's files are fetched while the current one is shown; its events take longer than that
-  const { fetch } = served(package_v1(), "https://example.com/data/pilot-001/", { "events/tick_000002.json": 1500 });
+  const { fetch, landed } = withDelayedBody(package_v1(), "events/tick_000002.json", 1500);
   const source = await openReplaySource(PILOT, { fetch });
   const rendered = await renderForTest(
     <ReplayProvider source={source} initial={{ tick: 1, autoplay: true, speed: 1 }}>
@@ -489,8 +493,9 @@ test("a seek made while the play is still gathering a tick's events does not mix
   await rendered.wait(tickIs(read, 2), "tick 2 shown, its events still gathering");
   await rendered.click(button(rendered, "to 0"));
   await rendered.wait(() => read().tick === 0 && read().feed === 2, "tick 0, with its own events alone");
+  // The superseded tick's events have landed, body and check and all: the feed still holds tick 0's alone
   await advance(700);
-  await flush();
+  await landed();
   expect(read().feed).toBe(2);
 });
 
@@ -724,4 +729,62 @@ test("on the map a tap selects what is under the finger, a drag pans, a second f
   await rendered.wait(() => read().tile !== null, "the shelter's tile");
   expect(read().tile).toEqual({ x: 1, y: 1 });
   expect(read().selected).toBeNull();
+});
+
+
+test("a tick's many upkeep events leave what the agents did in the feed, as one counted line per tick", async () => {
+  const files = package_v1();
+  // A tick with no events file had none; the others' counts are what the feed holds besides tick 2
+  const others = [0, 1].map((tick) => ((files[`events/tick_${String(tick).padStart(6, "0")}.json`] as unknown[] | undefined)?.length ?? 0));
+  // After the tick's five thoughts, as the engine orders them: 250 takings by structures, none of them an agent's
+  const thoughts = Array.from({ length: 5 }, (_, i) => ({ type: "reasoning_step", tick: 2, timestamp: 2, agent_id: i % 2, data: { response: `Thought ${i}` } }));
+  const takings = Array.from({ length: 250 }, (_, i) => ({
+    type: "maintenance_consumed",
+    tick: 2,
+    timestamp: 2,
+    agent_id: null,
+    data: { structure_type: "path", position: { x: 1, y: 1 }, resource_type: i < 200 ? "material" : "water" },
+  }));
+  files["events/tick_000002.json"] = [...thoughts, ...takings];
+  const { rendered, read } = await mount(await open(files), { tick: 2 });
+  await rendered.wait(() => tickIs(read, 2) && read().feed === others[0] + others[1] + 5, "tick 2 with every other event of the feed, and none of the upkeep");
+  expect(read().upkeep).toEqual([{ tick: 2, takings: 250, byResource: { material: 200, water: 50 } }]);
+});
+
+
+test("playing over ticks with upkeep counts one line per tick, and a seek and play again neither loses nor doubles one", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+  const files = package_v1();
+  for (const tick of [0, 1, 2]) {
+    files[`events/tick_${String(tick).padStart(6, "0")}.json`] = [
+      { type: "reasoning_step", tick, timestamp: tick, agent_id: 0, data: { response: `Thought of tick ${tick}` } },
+      ...Array.from({ length: 250 + tick }, () => ({ type: "maintenance_consumed", tick, timestamp: tick, agent_id: null, data: { resource_type: "water" } })),
+    ];
+  }
+  const source = await open(files);
+  const rendered = await renderForTest(
+    <ReplayProvider source={source} initial={{ tick: 0, autoplay: true, speed: 16 }}>
+      <Probe />
+    </ReplayProvider>,
+  );
+  mounted.push(rendered);
+  const read = reader(rendered);
+  const lines = () => (read().upkeep as { tick: number; takings: number }[]).map((line) => `${line.tick}:${line.takings}`);
+  await rendered.wait(() => read().agents !== null, "tick 0 shown");
+  expect(lines()).toEqual(["0:250"]);
+  // A step of the fake clock shows at most one more tick (the timer for the next is armed by a
+  // render, which an act's scope ends before), so the play is advanced a step at a time
+  const playToTheEnd = async (what: string) => {
+    for (let steps = 0; steps < 60 && !(tickIs(read, 2)() && read().playing === false); steps++) await advance(100);
+    await rendered.wait(() => tickIs(read, 2)() && read().feed === 3 && read().playing === false, what);
+  };
+  await playToTheEnd("played to the last tick, its three thoughts in the feed");
+  expect(lines()).toEqual(["0:250", "1:251", "2:252"]);
+  // Back, and over again: each tick's line in place, none twice
+  await rendered.click(button(rendered, "to 0"));
+  await rendered.wait(() => tickIs(read, 0)() && read().feed === 1, "back at tick 0");
+  expect(lines()).toEqual(["0:250"]);
+  await rendered.click(button(rendered, "play"));
+  await playToTheEnd("played to the last tick again");
+  expect(lines()).toEqual(["0:250", "1:251", "2:252"]);
 });

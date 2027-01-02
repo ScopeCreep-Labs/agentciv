@@ -42,9 +42,11 @@ export enum BusEventType {
   // Building / structures
   STRUCTURE_BUILT = "structure_built",
   STRUCTURE_DECAYED = "structure_decayed",
+  STRUCTURE_REPAIRED = "structure_repaired",
   STRUCTURE_DISCOVERED = "structure_discovered",
   RESOURCE_STORED = "resource_stored",
   RESOURCE_CONSUMED = "resource_consumed",
+  RESOURCE_GIVEN = "resource_given",
   MARKER_READ = "marker_read",
 
   // Composition & innovation

@@ -29,6 +29,7 @@ import {
 } from "../api/client";
 import { useWebSocket, type ConnectionStatus } from "../api/websocket";
 import { type BottomPanel, type FeedEvent, feedEventOf, SimulationContext, type SimulationContextValue } from "./context";
+import { addTaking, isBookend, isUpkeep, type Upkeep } from "./upkeep";
 
 /** How often, at most, the live view refetches the state while events arrive. */
 const LIVE_REFRESH_MS = 1000;
@@ -47,6 +48,8 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
   const [panel, setPanel] = useState<BottomPanel>("spotlight");
   const [isLive, setIsLive] = useState(true);
   const [feedEvents, setFeedEvents] = useState<FeedEvent[]>([]);
+  // Structures' upkeep per tick, counted as its events arrive instead of being listed
+  const [upkeep, setUpkeep] = useState<Upkeep[]>([]);
   const latestTickRef = useRef(0);
   const [latestTick, setLatestTick] = useState(0);
   const currentTick = worldState?.tick ?? 0;
@@ -162,11 +165,18 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
     (event: BusEventSchema) => {
       // Always accumulate feed events (even in historical mode, for context)
       if (isLive) {
-        const feedEvent: FeedEvent = feedEventOf(event, `fe-${++feedCounterRef.current}`);
-        setFeedEvents((prev) => {
-          const next = [...prev, feedEvent];
-          return next.length > MAX_FEED ? next.slice(next.length - MAX_FEED) : next;
-        });
+        if (isUpkeep(event.type)) {
+          // Counted for its tick, not listed: one line where hundreds would be
+          setUpkeep((prev) => addTaking(prev, event.tick, event.data?.resource_type));
+        } else if (isBookend(event.type)) {
+          // The engine's bookkeeping, which the feed does not list
+        } else {
+          const feedEvent: FeedEvent = feedEventOf(event, `fe-${++feedCounterRef.current}`);
+          setFeedEvents((prev) => {
+            const next = [...prev, feedEvent];
+            return next.length > MAX_FEED ? next.slice(next.length - MAX_FEED) : next;
+          });
+        }
       }
 
       if (event.type === BusEventType.TICK_END) {
@@ -316,6 +326,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
     goLive,
     connectionStatus,
     feedEvents,
+    upkeep,
     // A move takes less than a second to animate, however long a tick is
     tickInterval: isLive ? Math.min(tickInterval, LIVE_GLIDE_MS) : tickInterval,
     rulesProvider,

@@ -169,3 +169,52 @@ test("live, a milestone is celebrated as its event arrives, though the state is 
   expect(rendered.container.querySelector(".pointer-events-auto.absolute.inset-0.z-20")?.textContent).toContain("First contact");
   await rendered.unmount();
 });
+
+
+test("live, a structure's upkeep is counted for its tick and never listed in the feed, one line per tick", async () => {
+  const { renderForTest, stubObservers } = await import("../replay/renderForTest");
+  const { SimulationProvider } = await import("./SimulationProvider");
+  const { useSimulation } = await import("../simulation/context");
+  const seen: { current: ReturnType<typeof useSimulation> | null } = { current: null };
+  function Probe() {
+    seen.current = useSimulation();
+    return null;
+  }
+  stubObservers();
+  const rendered = await renderForTest(
+    <SimulationProvider>
+      <Probe />
+    </SimulationProvider>,
+  );
+  await rendered.wait(() => seen.current?.isLive === true && seen.current!.feedEvents.length === 0, "live, an empty feed");
+  const act = (await import("react")).act;
+  // As the engine sends it over the socket, with no agent
+  const taking = (resource: string) =>
+    ({ type: "maintenance_consumed", tick: 8, agent_id: null, data: { structure_type: "path", resource_type: resource } }) as {
+      type: string;
+      tick: number;
+      data: Record<string, unknown>;
+    };
+  await act(async () => {
+    socket.heard?.(taking("material"));
+    socket.heard?.({ type: "reasoning_step", tick: 8, agent_id: 0, data: { response: "Still thinking" } } as { type: string; tick: number; data: Record<string, unknown> });
+    socket.heard?.(taking("material"));
+    socket.heard?.(taking("water"));
+  });
+  expect(seen.current!.feedEvents.map((ev) => ev.type)).toEqual(["reasoning_step"]);
+  expect(seen.current!.upkeep).toEqual([{ tick: 8, takings: 3, byResource: { material: 2, water: 1 } }]);
+  // The bookends of a tick and of a turn are the engine's bookkeeping: never listed either
+  await act(async () => {
+    socket.heard?.({ type: "tick_start", tick: 9, data: { agent_count: 2 } });
+    socket.heard?.({ type: "agentic_turn_start", tick: 9, data: { backend: "default" } });
+    socket.heard?.({ type: "maintenance_consumed", tick: 9, data: { structure_type: "path", resource_type: "food" } });
+    socket.heard?.({ type: "agentic_turn_end", tick: 9, data: { reason: "done", steps: 1 } });
+    socket.heard?.({ type: "tick_end", tick: 9, data: { agent_count: 2 } });
+  });
+  expect(seen.current!.upkeep).toEqual([
+    { tick: 8, takings: 3, byResource: { material: 2, water: 1 } },
+    { tick: 9, takings: 1, byResource: { food: 1 } },
+  ]);
+  expect(seen.current!.feedEvents.map((ev) => ev.type)).toEqual(["reasoning_step"]);
+  await rendered.unmount();
+});
